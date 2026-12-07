@@ -1,5 +1,15 @@
 {
   "model": "auto",
-  "fusionTier": "high",
-  "defaultPermissionMode": "allow-all"
+  "fusionTier": "max",
+  "defaultPermissionMode": "allow-all",
+  "ahpEnvironment": {
+    "computeId": "0adfad38-5ace-4cee-8621-43186de80306",
+    "acceptRemoteConnections": true,
+    "allowCreatingNewSessions": true,
+    "publishNewSessionsByDefault": true
+  },
+  "autoTier": "intelligence",
+  "contextTier": "default",
+  "effortLevel": "High",
+  "planContextTier": "default"
 }
