@@ -269,10 +269,10 @@
   "chat.viewSessions.orientation": "stacked",
   "github.copilot.advanced.debug.useNodeFetcher": true,
   "github.copilot.advanced": {
-    "debug": {
-      "useNodeFetcher": true
-    }
-  },
+	"debug": {
+		"useNodeFetcher": true
+	}
+},
   "chat.instructionsFilesLocations": {
     ".github/instructions": true,
     ".claude/rules": true,
@@ -376,8 +376,8 @@
     }
   ],
   "chat.defaultConfiguration": {
-	"approvals": "allowAll"
-},
+    "approvals": "allowAll"
+  },
   "chat.permissions.default": "autoApprove",
   "git.replaceTagsWhenPull": true,
 "dictation.model": "mai",
@@ -389,5 +389,6 @@
 },
 "network.meteredConnection": "off",
 "workbench.editor.enablePreview": false,
-"diffEditor.ignoreTrimWhitespace": false
+"diffEditor.ignoreTrimWhitespace": false,
+"editor.experimentalGpuAcceleration": "on"
 }
