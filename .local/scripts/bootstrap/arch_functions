@@ -725,7 +725,7 @@ optional() {
     $pac obs-studio                    # Video recording
     $pac texstudio                     # LaTeX text editor
     $pac texlive-most                  # LaTeX
-    $pac tor; $yay tor-browser
+    $pac tor                           # System Tor daemon (Tor Browser is installed by tor_browser_install)
 
     # Programming tools
     $pac jdk-openjdk

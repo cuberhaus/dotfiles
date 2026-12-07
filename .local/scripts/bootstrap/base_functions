@@ -2271,6 +2271,173 @@ anki_uninstall() {
 }
 
 ###############################################################
+# => Tor Browser install / uninstall
+###############################################################
+# Tor Browser ships official Linux `.tar.xz` bundles from https://dist.torproject.org/torbrowser/,
+# each signed with the Tor Browser Developers OpenPGP key. Distro `torbrowser-launcher` packages
+# can lag behind signing subkey rotations, pull in the system `tor` daemon and PySide6, and only
+# install a first-run GUI downloader. Installing the official bundle directly into
+# `~/.local/share/tor-browser` requires no root privileges, works across Ubuntu, Arch, and Manjaro,
+# and lets Tor Browser manage its own updates afterwards.
+# Old releases are pruned from dist.torproject.org when new ones ship, so the latest stable version
+# is resolved from https://aus1.torproject.org/torbrowser/update_3/release/download-<platform>.json
+# (or overridden with TOR_BROWSER_VERSION). The signing key is fetched from Tor Project's WKD over
+# HTTPS into a temporary GNUPGHOME (so subkey rotations are picked up automatically) and the
+# verified VALIDSIG primary key fingerprint MUST match the pinned trust anchor below
+# (https://support.torproject.org/tbb/how-to-verify-signature/). Change the fingerprint copy in
+# tests/test_tor_browser_install.sh together if Tor Project ever replaces its primary key.
+# Callers run this as `tor_browser_install ||`, where the shell ignores `set -e`, so every step is
+# chained and a failure warns and returns 1.
+tor_browser_install() {
+    local data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
+    local dest="$data_home/tor-browser"
+    local bin_link="$HOME/.local/bin/tor-browser"
+    local desktop_file="$data_home/applications/tor-browser.desktop"
+
+    if command -v tor-browser &>/dev/null || [ -x "$bin_link" ] || [ -x "$dest/Browser/start-tor-browser" ]; then
+        info "Tor Browser already installed, skipping."
+        return 0
+    fi
+
+    local key_fpr="EF6E286DDA85EA2A4BA7DE684E2C6E8793298290" # gitleaks:allow (public key fingerprint)
+    local key_url="https://openpgpkey.torproject.org/.well-known/openpgpkey/torproject.org/hu/kounek7zrdx745qydx6p59t9mqjpuhdf?l=torbrowser"
+    local metadata_base="https://aus1.torproject.org/torbrowser/update_3/release"
+    local dist_base="https://dist.torproject.org/torbrowser"
+    local version_pattern='^[0-9]+(\.[0-9]+)+([ab][0-9]+)?$'
+    local -a fetch=(curl --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --location
+        --silent --show-error --retry 3 --retry-connrefused)
+    local arch target version asset asset_url work gnupg_home tool
+
+    arch="$(uname -m)"
+    case "$arch" in
+        x86_64|amd64)
+            target="linux-x86_64"
+            ;;
+        aarch64|arm64)
+            target="linux-aarch64"
+            ;;
+        *)
+            warn "Tor Browser publishes x86_64 and aarch64 Linux builds, not $arch."
+            return 1
+            ;;
+    esac
+
+    for tool in curl gpg tar xz python3; do
+        if ! command -v "$tool" &>/dev/null; then
+            warn "Tor Browser needs $tool to install; install it and rerun."
+            return 1
+        fi
+    done
+
+    work="${dest}.partial"
+    gnupg_home="$work/gnupg"
+    rm -rf "$work"
+    if ! mkdir -p "$work/unpacked" "$gnupg_home" || ! chmod 700 "$gnupg_home"; then
+        rm -rf "$work"
+        warn "Tor Browser could not create staging directory $work."
+        return 1
+    fi
+
+    if [ -n "${TOR_BROWSER_VERSION:-}" ]; then
+        version="$TOR_BROWSER_VERSION"
+    else
+        if ! "${fetch[@]}" --output "$work/download.json" "${metadata_base}/download-${target}.json"; then
+            rm -rf "$work"
+            warn "Could not resolve the latest Tor Browser release."
+            return 1
+        fi
+        if ! version="$(python3 -c 'import json, sys; v = json.load(sys.stdin).get("version", ""); print(v if isinstance(v, str) else "")' < "$work/download.json" 2>/dev/null)"; then
+            rm -rf "$work"
+            warn "Could not parse the Tor Browser release metadata."
+            return 1
+        fi
+    fi
+
+    if ! [[ "$version" =~ $version_pattern ]]; then
+        rm -rf "$work"
+        warn "Refusing the Tor Browser release version [$version]."
+        return 1
+    fi
+
+    asset="tor-browser-${target}-${version}.tar.xz"
+    asset_url="${dist_base}/${version}/${asset}"
+    info "Installing Tor Browser ${version}..."
+    if "${fetch[@]}" --output "$work/torbrowser.gpg" "$key_url" &&
+        GNUPGHOME="$gnupg_home" gpg --batch --no-tty --quiet --import "$work/torbrowser.gpg" &&
+        "${fetch[@]}" --output "$work/$asset" "$asset_url" &&
+        "${fetch[@]}" --output "$work/$asset.asc" "${asset_url}.asc" &&
+        GNUPGHOME="$gnupg_home" gpg --batch --no-tty --status-fd 1 \
+            --verify "$work/$asset.asc" "$work/$asset" 2>/dev/null \
+            > "$work/verify.status" &&
+        awk -v fpr="$key_fpr" '
+            $1 == "[GNUPG:]" && $2 == "VALIDSIG" && $12 == fpr { ok = 1 }
+            END { exit !ok }
+        ' "$work/verify.status" &&
+        tar -xJf "$work/$asset" -C "$work/unpacked" --strip-components=1 &&
+        [ -x "$work/unpacked/Browser/start-tor-browser" ] &&
+        [ -f "$work/unpacked/Browser/start-tor-browser.desktop" ] &&
+        [ -f "$work/unpacked/Browser/browser/chrome/icons/default/default128.png" ] &&
+        BIN_LINK="$bin_link" ICON_PATH="$dest/Browser/browser/chrome/icons/default/default128.png" awk '
+            /^\[Desktop Entry\]$/ { started = 1; in_main = 1; print; next }
+            /^\[/ { in_main = 0 }
+            !started { next }
+            in_main && /^Name=/ { print "Name=Tor Browser"; next }
+            in_main && /^Exec=/ { print "Exec=" ENVIRON["BIN_LINK"] " %u"; print "TryExec=" ENVIRON["BIN_LINK"]; next }
+            in_main && /^TryExec=/ { next }
+            in_main && /^X-TorBrowser-ExecShell=/ { next }
+            in_main && /^Icon=/ { print "Icon=" ENVIRON["ICON_PATH"]; next }
+            { print }
+        ' "$work/unpacked/Browser/start-tor-browser.desktop" > "$work/tor-browser.desktop" &&
+        [ -s "$work/tor-browser.desktop" ] &&
+        mkdir -p "$HOME/.local/bin" "$data_home/applications" &&
+        rm -rf "$dest" &&
+        mv "$work/unpacked" "$dest" &&
+        ln -sf "$dest/Browser/start-tor-browser" "$bin_link" &&
+        mv "$work/tor-browser.desktop" "$desktop_file"; then
+        if command -v gpgconf &>/dev/null; then
+            GNUPGHOME="$gnupg_home" gpgconf --kill all 2>/dev/null || true
+        fi
+        rm -rf "$work"
+    else
+        if command -v gpgconf &>/dev/null; then
+            GNUPGHOME="$gnupg_home" gpgconf --kill all 2>/dev/null || true
+        fi
+        rm -rf "$work"
+        warn "Tor Browser ${version} was not installed: the download, its signature check, or the unpacking failed."
+        return 1
+    fi
+
+    if command -v update-desktop-database &>/dev/null; then
+        update-desktop-database "$data_home/applications" 2>/dev/null || true
+    fi
+
+    info "Tor Browser ${version} installed in $dest"
+}
+
+# Remove the Tor Browser bundle (which also holds its profile), its ~/.local/bin/tor-browser
+# symlink (only while it still points into that folder), and its desktop launcher.
+tor_browser_uninstall() {
+    local data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
+    local dest="$data_home/tor-browser"
+    local bin_link="$HOME/.local/bin/tor-browser"
+
+    if [ -L "$bin_link" ]; then
+        case "$(readlink "$bin_link")" in
+            "$dest"/*) rm -f "$bin_link" ;;
+        esac
+    fi
+
+    rm -rf "$dest" "${dest}.partial"
+    rm -f "$data_home/applications/tor-browser.desktop" \
+        "$data_home/applications/start-tor-browser.desktop"
+
+    if command -v update-desktop-database &>/dev/null && [ -d "$data_home/applications" ]; then
+        update-desktop-database "$data_home/applications" 2>/dev/null || true
+    fi
+    return 0
+}
+
+###############################################################
 # => OpenLogi install / uninstall
 ###############################################################
 # OpenLogi (Logitech Options+ alternative for Bolt and Unifying receivers) has no apt repository:

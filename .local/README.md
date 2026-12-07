@@ -401,6 +401,40 @@ Change `version` and both digests in `anki_install` together, and the copies in
 
 Run the hermetic test with `bash tests/test_anki_install.sh`.
 
+## Tor Browser
+
+[Tor Browser](https://www.torproject.org/download/) is installed from the
+`tor-browser` Homebrew cask on macOS (`bootstrap/mac_functions`). On Linux
+(`ubuntu`, `work`, `arch`, and `manjaro`), `tor_browser_install` (in
+`bootstrap/base_functions`) installs the official `.tar.xz` release bundle
+(`linux-x86_64` or `linux-aarch64`) directly into `~/.local/share/tor-browser`
+with a symlink at `~/.local/bin/tor-browser` and a desktop launcher at
+`~/.local/share/applications/tor-browser.desktop`, without `sudo`.
+
+Using the official bundle avoids the pitfalls of distro `torbrowser-launcher`
+packages: Ubuntu 26.04's `torbrowser-launcher` 0.3.9 predates Tor Project's
+August 2026 signing subkey rotation, pulls in the system `tor` daemon and
+PySide6, and only installs a first-run GUI downloader rather than the browser
+itself. Because `dist.torproject.org/torbrowser/` prunes old releases as new
+ones ship, the step resolves the latest stable release from
+`https://aus1.torproject.org/torbrowser/update_3/release/download-<platform>.json`
+(or `TOR_BROWSER_VERSION` when pinned for testing), downloads the Tor Browser
+Developers OpenPGP key over HTTPS from Tor Project's WKD into an isolated
+temporary `GNUPGHOME`, and unpacks the archive only after `gpg --verify`
+produces a `VALIDSIG` whose primary key fingerprint matches the pinned trust
+anchor `EF6E286DDA85EA2A4BA7DE684E2C6E8793298290`. Once installed, Tor Browser
+handles its own updates inside `~/.local/share/tor-browser`.
+
+`tor_browser_install` runs non-fatally during provisioning, skips existing
+installations so reruns preserve the browser profile, and is omitted on
+`ubuntu-windows` (WSL). The `ubuntu`, `work`, `arch`, and `manjaro` uninstall
+checklists offer `tor_browser_uninstall`, which removes the bundle (including
+its profile in `~/.local/share/tor-browser/Browser/TorBrowser/Data`), its
+`~/.local/bin/tor-browser` symlink when it still points into that folder, and
+its desktop launcher.
+
+Run the hermetic test with `bash tests/test_tor_browser_install.sh`.
+
 ## LanguageTool: a large download outside the history
 
 LanguageTool (the grammar checker that Emacs's `flycheck-languagetool` and

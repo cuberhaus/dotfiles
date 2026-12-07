@@ -21,6 +21,7 @@ run_selected_uninstalls "Work Machine Uninstaller" \
     asusctl_uninstall       "asusctl & asusd (ASUS laptops; keeps /etc/asusd)" OFF \
     davinci_uninstall       "DaVinci Resolve (keeps projects and settings)"    OFF \
     anki_uninstall          "Anki (spaced-repetition flashcards; keeps decks)" OFF \
+    tor_browser_uninstall   "Tor Browser (bundle, launcher, and profile)"      OFF \
     langtool_uninstall  "LanguageTool (grammar checker; keeps the .oxt dictionaries)" OFF \
     openlogi_uninstall      "OpenLogi (Logitech receiver tool; keeps your settings)"  OFF \
     gui_apps_uninstall      "GUI apps (Chrome, VS Code, Cursor, Spotify, ...)" OFF

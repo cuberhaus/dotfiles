@@ -80,6 +80,10 @@ work_main() {
     # changed release layout can break it; that must not abort provisioning.
     anki_install ||
         warn "Anki setup failed; rerun it with: bash -c 'source ~/.local/scripts/bootstrap/base_functions; anki_install'"
+    # Tor Browser comes from an official Tor Project release bundle (.tar.xz, GPG-verified),
+    # so the network or a changed release layout can break it; that must not abort provisioning.
+    tor_browser_install ||
+        warn "Tor Browser setup failed; rerun it with: bash -c 'source ~/.local/scripts/bootstrap/base_functions; tor_browser_install'"
     ubuntu_gnome_desktop_install
     # OpenLogi comes from GitHub releases, so the network or a changed release layout can break it;
     # that must not abort provisioning.

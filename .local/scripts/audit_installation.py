@@ -1699,6 +1699,12 @@ def find_self_installed_apps(repo_root: pathlib.Path, profile: str) -> SelfInsta
             and names_file(declared, "anki_install")
         ):
             continue
+        if (
+            launcher.name == "tor-browser.desktop"
+            and program == directory.parent.resolve() / "tor-browser" / "Browser" / "start-tor-browser"
+            and names_file(declared, "tor_browser_install")
+        ):
+            continue
         key = launcher.stem
         if (APP_KEY, key) in entries or (None, key) in entries:
             apps.acknowledged += 1

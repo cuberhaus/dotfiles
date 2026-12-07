@@ -412,6 +412,20 @@ class DeclaredTests(AppsCase):
         found_on_arch = self.find("arch", REPO_ROOT).found
         self.assertEqual([app.key for app in found_on_arch], ["anki", "zzz-declared-nowhere"])
 
+    def test_the_linux_desktop_bootstraps_declare_the_tor_browser_bundle_they_install(self) -> None:
+        # ubuntu, work, arch, and manjaro call tor_browser_install, which installs
+        # ~/.local/share/tor-browser/Browser/start-tor-browser and writes
+        # ~/.local/share/applications/tor-browser.desktop.
+        self.app("tor-browser", self.program(".local/share/tor-browser/Browser/start-tor-browser"))
+        self.app("zzz-declared-nowhere", self.program("Applications/zzz.AppImage"))
+
+        for profile in ("ubuntu", "work", "arch", "manjaro"):
+            with self.subTest(profile=profile):
+                found = self.find(profile, REPO_ROOT).found
+                self.assertEqual([app.key for app in found], ["zzz-declared-nowhere"])
+        found_on_wsl = self.find("ubuntu-windows", REPO_ROOT).found
+        self.assertEqual([app.key for app in found_on_wsl], ["tor-browser", "zzz-declared-nowhere"])
+
 
 class AcceptedTests(AppsCase):
     def test_an_app_entry_in_the_keep_file_accepts_the_app_and_counts_it(self) -> None:

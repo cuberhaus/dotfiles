@@ -211,6 +211,7 @@ class InstallationAuditContractTests(unittest.TestCase):
         self.assertIn(audit.Package("snap", "blender"), ubuntu)
         self.assertIn(audit.Package("brew-cask", "blender"), mac)
         self.assertIn(audit.Package("brew-cask", "openshot-video-editor"), mac)
+        self.assertIn(audit.Package("brew-cask", "tor-browser"), mac)
         self.assertIn(audit.Package("brew", "age"), mac)
         self.assertIn(audit.Package("brew", "opencode"), mac)
         self.assertIn(audit.Package("brew", "pi-coding-agent"), mac)

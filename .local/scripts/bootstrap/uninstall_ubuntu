@@ -18,6 +18,7 @@ run_selected_uninstalls "Ubuntu Uninstaller" \
     openlogi_uninstall  "OpenLogi (Logitech Options+ alternative)"          OFF \
     kondo_uninstall     "kondo (project build-folder cleaner)"              OFF \
     anki_uninstall      "Anki (spaced-repetition flashcards; keeps decks)"  OFF \
+    tor_browser_uninstall "Tor Browser (bundle, launcher, and profile)"     OFF \
     langtool_uninstall "LanguageTool (grammar checker; keeps the .oxt dictionaries)" OFF \
     snaps_uninstall     "Snap packages (VS Code, Discord, IDEs, ...)"      OFF \
     emacs_uninstall     "Emacs & Doom Emacs"                               OFF \
