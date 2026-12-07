@@ -2658,6 +2658,7 @@ ubuntu_desktop_base_install() {
         bleachbit               # Junk and cache cleaner
         caffeine                # Prevent screen from going to sleep
         dconf-editor            # Advanced GNOME settings
+        deskflow                # Share one keyboard and mouse between computers
         libfuse2
         obs-studio              # Video recording
         qrencode                # Generate QR codes from the terminal
@@ -2673,7 +2674,7 @@ ubuntu_desktop_base_install() {
 ## Remove the shared Ubuntu desktop apt packages installed by ubuntu_desktop_base_install.
 ubuntu_desktop_base_uninstall() {
     local apt_remove="${apt_remove:-sudo apt-get remove --purge -y}"
-    $apt_remove bleachbit caffeine dconf-editor libfuse2 obs-studio qrencode \
+    $apt_remove bleachbit caffeine dconf-editor deskflow libfuse2 obs-studio qrencode \
         thunderbird vlc wireguard-tools xdotool ydotool || true
 }
 
