@@ -13,6 +13,7 @@ base_uninstall() {
 
     rclone_drive_mount_uninstall || true
 
+    agy_app_uninstall || true
     omp_cli_uninstall || true
     omo_cli_uninstall || true
 

@@ -435,6 +435,48 @@ its desktop launcher.
 
 Run the hermetic test with `bash tests/test_tor_browser_install.sh`.
 
+## Antigravity App
+
+[Google Antigravity App](https://antigravity.google/download/) (the v2.x desktop
+agent orchestration app, separate from the standalone Antigravity IDE) is
+installed from the `antigravity` Homebrew cask on macOS
+(`bootstrap/mac_functions`). On Linux (`ubuntu`, `work`, and `arch`),
+`antigravity_app_install` (in `bootstrap/base_functions`) installs the official
+`Antigravity.AppImage` (`linux-x64` or `linux-arm`) into
+`~/Applications/antigravity-app.AppImage` with a wrapper script at
+`~/.local/bin/antigravity-app` and a desktop launcher at
+`~/.local/share/applications/antigravity-app.desktop` pointing to the tracked
+icon `~/.local/share/icons/antigravity-app.png`.
+
+Using the AppImage enables Electron's built-in `electron-updater` to keep the
+app up to date automatically on Linux (tarball installs do not self-update) and
+lets the installer verify the download against the base64 `sha512` checksum in
+Google's auto-updater manifest (`latest-x64-linux.yml` or
+`latest-arm64-linux-arm64.yml`, or `ANTIGRAVITY_APP_RELEASE` /
+`ANTIGRAVITY_APP_SHA512` when pinned for testing). The wrapper launches the
+AppImage with
+`--user-data-dir="${XDG_CONFIG_HOME:-$HOME/.config}/Antigravity-App"` so it
+never writes into the Stow-managed `~/.config/Antigravity` directory owned by
+the Antigravity IDE.
+
+On systems with AppArmor (`/etc/apparmor.d` and `apparmor_parser`, such as
+Ubuntu 24.04+ with `kernel.apparmor_restrict_unprivileged_userns=1`), the step
+installs `/etc/apparmor.d/antigravity-app` granting `userns` to
+`@{HOME}/Applications/antigravity-app.AppImage` so Chromium's sandbox stays
+enabled across future in-app updates without requiring `sudo` again (warning
+non-fatally if `sudo` is unavailable).
+
+`antigravity_app_install` runs non-fatally during the AI-tools stage, skips
+existing AppImage installations, and is omitted on `manjaro` and
+`ubuntu-windows` (WSL). `agy_app_uninstall` (called by
+`common_ai_tools_uninstall`, `uninstall_arch_functions`, and offered in the
+`ubuntu`, `work`, and `arch` uninstall checklists) removes the AppImage (and
+any legacy `~/.local/opt/antigravity-app` bundle), its launcher wrapper (only
+while it belongs to this install), its `.desktop` file, and its AppArmor
+profile while preserving `~/.config/Antigravity-App`.
+
+Run the hermetic test with `bash tests/test_antigravity_app_install.sh`.
+
 ## LanguageTool: a large download outside the history
 
 LanguageTool (the grammar checker that Emacs's `flycheck-languagetool` and

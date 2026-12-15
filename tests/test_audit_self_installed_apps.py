@@ -426,6 +426,22 @@ class DeclaredTests(AppsCase):
         found_on_wsl = self.find("ubuntu-windows", REPO_ROOT).found
         self.assertEqual([app.key for app in found_on_wsl], ["tor-browser", "zzz-declared-nowhere"])
 
+    def test_the_ai_tool_linux_bootstraps_declare_the_antigravity_app_bundle_they_install(self) -> None:
+        # ubuntu, work, and arch call antigravity_app_install, which installs
+        # ~/Applications/antigravity-app.AppImage with a ~/.local/bin/antigravity-app wrapper
+        # and ~/.local/share/applications/antigravity-app.desktop.
+        self.app("antigravity-app", self.program(".local/bin/antigravity-app"))
+        self.app("zzz-declared-nowhere", self.program("Applications/zzz.AppImage"))
+
+        for profile in ("ubuntu", "work", "arch"):
+            with self.subTest(profile=profile):
+                found = self.find(profile, REPO_ROOT).found
+                self.assertEqual([app.key for app in found], ["zzz-declared-nowhere"])
+        for profile in ("manjaro", "ubuntu-windows"):
+            with self.subTest(profile=profile):
+                found = self.find(profile, REPO_ROOT).found
+                self.assertEqual([app.key for app in found], ["antigravity-app", "zzz-declared-nowhere"])
+
 
 class AcceptedTests(AppsCase):
     def test_an_app_entry_in_the_keep_file_accepts_the_app_and_counts_it(self) -> None:

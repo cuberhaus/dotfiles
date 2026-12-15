@@ -1705,6 +1705,17 @@ def find_self_installed_apps(repo_root: pathlib.Path, profile: str) -> SelfInsta
             and names_file(declared, "tor_browser_install")
         ):
             continue
+        if (
+            launcher.name == "antigravity-app.desktop"
+            and program
+            in (
+                home / ".local" / "bin" / "antigravity-app",
+                home / "Applications" / "antigravity-app.AppImage",
+                home / ".local" / "opt" / "antigravity-app" / "antigravity",
+            )
+            and names_file(declared, "antigravity_app_install")
+        ):
+            continue
         key = launcher.stem
         if (APP_KEY, key) in entries or (None, key) in entries:
             apps.acknowledged += 1

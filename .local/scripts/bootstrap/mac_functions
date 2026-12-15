@@ -116,7 +116,7 @@ ai_tools_install() {
     brew install pi-coding-agent             # AI coding agent
     brew install --cask copilot-cli          # AI coding agent
     brew install aider                       # AI pair programming
-    # Antigravity: install manually from https://antigravity.dev if needed
+    brew install --cask antigravity          # Google Antigravity App (agent orchestration)
 
     # Ollama (local LLM serving)
     ollama_install

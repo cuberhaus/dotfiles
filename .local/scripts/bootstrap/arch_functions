@@ -586,7 +586,7 @@ emacs() {
 ai_tools_install() {
     info "Installing AI tools..."
     mkdir -p "$HOME/Applications"
-    $pac jq # cursor_appimage_download reads the download API reply with it
+    $pac jq fuse2 # jq reads Cursor's download API reply; fuse2 runs AppImages
 
     # ── Parallel downloads (AppImages) ───────────────────────────
     local pids=() names=()
@@ -684,6 +684,10 @@ EOF
     # Cursor CLI (`agent`; Cursor's own installer, because the AppImage does not include it)
     cursor_cli_install ||
         warn "Cursor CLI setup failed; rerun it with: bash -c 'source ~/.local/scripts/bootstrap/base_functions; cursor_cli_install'"
+
+    # Antigravity App (Google AI desktop app — official AppImage, separate from the IDE)
+    antigravity_app_install ||
+        warn "Antigravity App setup failed; rerun it with: bash -c 'source ~/.local/scripts/bootstrap/base_functions; antigravity_app_install'"
 
     # Pi (AI coding agent)
     if ! command -v pi &>/dev/null; then

@@ -2438,6 +2438,239 @@ tor_browser_uninstall() {
 }
 
 ###############################################################
+# => Antigravity App install / uninstall
+###############################################################
+# Google Antigravity App (v2.x desktop agent orchestration app, separate from the standalone
+# Antigravity IDE) ships Linux releases as Antigravity.AppImage on storage.googleapis.com with
+# SHA-512 checksums in Google's auto-updater manifest (latest-x64-linux.yml /
+# latest-arm64-linux-arm64.yml). Installing the AppImage into ~/Applications/antigravity-app.AppImage
+# lets Electron's built-in updater keep it current automatically on Linux (tarballs do not
+# self-update). The ~/.local/bin/antigravity-app wrapper passes
+# `--user-data-dir="${XDG_CONFIG_HOME:-$HOME/.config}/Antigravity-App"` so it never writes into
+# the Stow-managed `~/.config/Antigravity` IDE directory.
+# On Ubuntu 24.04+ (kernel.apparmor_restrict_unprivileged_userns=1), an AppArmor profile grants
+# `userns` so Chromium's sandbox stays enabled across in-app updates without needing sudo again.
+# The uninstall function is named `agy_app_uninstall` (17 chars) to fit the 21-character tag
+# column of the `uninstall_*` checklists.
+# Callers run this as `antigravity_app_install ||`, where the shell ignores `set -e`, so every
+# step is chained and a failure warns and returns 1.
+antigravity_app_install() {
+    local data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
+    local appimage="$HOME/Applications/antigravity-app.AppImage"
+    local bin_wrapper="$HOME/.local/bin/antigravity-app"
+    local desktop_file="$data_home/applications/antigravity-app.desktop"
+    local icon_file="$data_home/icons/antigravity-app.png"
+    local apparmor_dir="${ANTIGRAVITY_APP_APPARMOR_DIR:-/etc/apparmor.d}"
+    local apparmor_profile="$apparmor_dir/antigravity-app"
+
+    if [ -x "$bin_wrapper" ] && [ -x "$appimage" ] && [ -f "$desktop_file" ]; then
+        info "Antigravity App already installed, skipping."
+        return 0
+    fi
+
+    local manifest_base="https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/manifest"
+    local dist_base="https://storage.googleapis.com/antigravity-public/antigravity-hub"
+    local release_pattern='^[0-9]+(\.[0-9]+)+-[0-9]+$'
+    local sha512_pattern='^[A-Za-z0-9+/]{86}==$'
+    local -a fetch=(curl --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --location
+        --silent --show-error --retry 3 --retry-connrefused)
+    local arch target manifest release version asset asset_url expected_sha512 parsed work tool
+
+    arch="$(uname -m)"
+    case "$arch" in
+        x86_64|amd64)
+            target="linux-x64"
+            manifest="latest-x64-linux.yml"
+            ;;
+        aarch64|arm64)
+            target="linux-arm"
+            manifest="latest-arm64-linux-arm64.yml"
+            ;;
+        *)
+            warn "Antigravity App publishes x86_64 and aarch64 Linux builds, not $arch."
+            return 1
+            ;;
+    esac
+
+    for tool in curl python3; do
+        if ! command -v "$tool" &>/dev/null; then
+            warn "Antigravity App needs $tool to install; install it and rerun."
+            return 1
+        fi
+    done
+
+    work="${appimage}.partial"
+    rm -rf "$work"
+    if ! mkdir -p "$work"; then
+        rm -rf "$work"
+        warn "Antigravity App could not create staging directory $work."
+        return 1
+    fi
+
+    expected_sha512="${ANTIGRAVITY_APP_SHA512:-}"
+    if [ -n "${ANTIGRAVITY_APP_RELEASE:-}" ]; then
+        release="$ANTIGRAVITY_APP_RELEASE"
+    else
+        if ! "${fetch[@]}" --output "$work/manifest.yml" "${manifest_base}/${manifest}"; then
+            rm -rf "$work"
+            warn "Could not resolve the latest Antigravity App release."
+            return 1
+        fi
+        if ! parsed="$(python3 -c '
+import re, sys
+target = sys.argv[1]
+text = sys.stdin.read()
+pattern = (
+    r"url:\s*https://storage\.googleapis\.com/antigravity-public/antigravity-hub/"
+    r"([0-9]+(?:\.[0-9]+)+-[0-9]+)/"
+    + re.escape(target)
+    + r"/Antigravity\.AppImage\s*\n\s*sha512:\s*([A-Za-z0-9+/]{86}==)"
+)
+match = re.search(pattern, text)
+if not match:
+    sys.exit(1)
+print(match.group(1))
+print(match.group(2))
+' "$target" < "$work/manifest.yml" 2>/dev/null)"; then
+            rm -rf "$work"
+            warn "Could not parse the Antigravity App release manifest."
+            return 1
+        fi
+        release="$(printf '%s\n' "$parsed" | sed -n '1p')"
+        expected_sha512="$(printf '%s\n' "$parsed" | sed -n '2p')"
+    fi
+
+    if ! [[ "$release" =~ $release_pattern ]]; then
+        rm -rf "$work"
+        warn "Refusing the Antigravity App release [$release]."
+        return 1
+    fi
+    if [ -n "$expected_sha512" ] && ! [[ "$expected_sha512" =~ $sha512_pattern ]]; then
+        rm -rf "$work"
+        warn "Refusing the Antigravity App SHA-512 digest [$expected_sha512]."
+        return 1
+    fi
+
+    version="${release%%-*}"
+    asset="Antigravity.AppImage"
+    asset_url="${dist_base}/${release}/${target}/${asset}"
+    info "Installing Antigravity App ${version} (AppImage)..."
+    if "${fetch[@]}" --output "$work/$asset" "$asset_url" &&
+        python3 -c '
+import base64, hashlib, sys
+path, expected = sys.argv[1], sys.argv[2]
+with open(path, "rb") as fh:
+    header = fh.read(4)
+    if header != b"\x7fELF":
+        sys.exit(1)
+    if not expected:
+        sys.exit(0)
+    digest = hashlib.sha512(header)
+    for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+        digest.update(chunk)
+actual = base64.b64encode(digest.digest()).decode("ascii")
+sys.exit(0 if actual == expected else 1)
+' "$work/$asset" "$expected_sha512" &&
+        chmod 755 "$work/$asset" &&
+        cat > "$work/antigravity-app" <<'EOF' &&
+#!/bin/sh
+# Launch the Antigravity App (the desktop app, separate from the IDE).
+# Uses its own profile so it never writes into the IDE's dotfiles-managed config.
+exec "$HOME/Applications/antigravity-app.AppImage" --user-data-dir="${XDG_CONFIG_HOME:-$HOME/.config}/Antigravity-App" "$@"
+EOF
+        chmod 755 "$work/antigravity-app" &&
+        cat > "$work/antigravity-app.desktop" <<EOF &&
+[Desktop Entry]
+Type=Application
+Name=Antigravity App
+GenericName=AI Agent Desktop App
+Comment=Google Antigravity desktop app (separate from the Antigravity IDE)
+Exec=${bin_wrapper} %U
+TryExec=${bin_wrapper}
+Icon=${icon_file}
+Terminal=false
+Categories=Development;
+StartupNotify=true
+EOF
+        mkdir -p "$HOME/Applications" "$HOME/.local/bin" "$data_home/applications" &&
+        mv "$work/$asset" "$appimage" &&
+        mv "$work/antigravity-app" "$bin_wrapper" &&
+        mv "$work/antigravity-app.desktop" "$desktop_file"; then
+        rm -rf "$work"
+    else
+        rm -rf "$work"
+        warn "Antigravity App ${version} was not installed: download or SHA-512 verification failed."
+        return 1
+    fi
+
+    if [ -d "$apparmor_dir" ] && command -v apparmor_parser &>/dev/null; then
+        if ! command -v sudo &>/dev/null ||
+            ! printf '%s\n' \
+                "# Allow Google Antigravity App (AppImage) to use Chromium's userns sandbox" \
+                "# on systems with kernel.apparmor_restrict_unprivileged_userns=1." \
+                "" \
+                "abi <abi/4.0>," \
+                "include <tunables/global>" \
+                "" \
+                "profile antigravity-app @{HOME}/Applications/antigravity-app.AppImage flags=(unconfined) {" \
+                "  userns," \
+                "" \
+                "  include if exists <local/antigravity-app>" \
+                "}" | sudo tee "$apparmor_profile" >/dev/null ||
+            ! sudo chmod 644 "$apparmor_profile" ||
+            ! sudo apparmor_parser -r "$apparmor_profile"; then
+            warn "Antigravity App installed, but could not install AppArmor profile $apparmor_profile; if it fails to launch with a sandbox error, create $apparmor_profile and run: sudo apparmor_parser -r $apparmor_profile"
+        fi
+    fi
+
+    if command -v update-desktop-database &>/dev/null; then
+        update-desktop-database "$data_home/applications" 2>/dev/null || true
+    fi
+
+    info "Antigravity App ${version} installed (${appimage})"
+}
+
+# Remove the Antigravity App AppImage (and any legacy tarball install), its
+# ~/.local/bin/antigravity-app launcher wrapper (only while it still belongs to this install),
+# its desktop launcher, and its AppArmor profile.
+# User profile and settings in ~/.config/Antigravity-App stay untouched.
+agy_app_uninstall() {
+    local data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
+    local appimage="$HOME/Applications/antigravity-app.AppImage"
+    local legacy_dest="$HOME/.local/opt/antigravity-app"
+    local bin_wrapper="$HOME/.local/bin/antigravity-app"
+    local apparmor_dir="${ANTIGRAVITY_APP_APPARMOR_DIR:-/etc/apparmor.d}"
+    local apparmor_profile="$apparmor_dir/antigravity-app"
+
+    if [ -L "$bin_wrapper" ]; then
+        case "$(readlink "$bin_wrapper")" in
+            "$appimage"|"$legacy_dest"/*) rm -f "$bin_wrapper" ;;
+        esac
+    elif [ -f "$bin_wrapper" ] &&
+        { grep -Fq 'Applications/antigravity-app.AppImage' "$bin_wrapper" ||
+            grep -Fq '.local/opt/antigravity-app/antigravity' "$bin_wrapper"; }; then
+        rm -f "$bin_wrapper"
+    fi
+
+    rm -rf "$appimage" "${appimage}.partial" "$legacy_dest" "${legacy_dest}.partial"
+    rm -f "$data_home/applications/antigravity-app.desktop"
+
+    if [ -f "$apparmor_profile" ]; then
+        if command -v apparmor_parser &>/dev/null && command -v sudo &>/dev/null; then
+            sudo apparmor_parser -R "$apparmor_profile" 2>/dev/null || true
+        fi
+        if ! command -v sudo &>/dev/null || ! sudo rm -f "$apparmor_profile"; then
+            warn "Could not remove AppArmor profile $apparmor_profile; remove it manually with: sudo rm -f $apparmor_profile"
+        fi
+    fi
+
+    if command -v update-desktop-database &>/dev/null && [ -d "$data_home/applications" ]; then
+        update-desktop-database "$data_home/applications" 2>/dev/null || true
+    fi
+    return 0
+}
+
+###############################################################
 # => OpenLogi install / uninstall
 ###############################################################
 # OpenLogi (Logitech Options+ alternative for Bolt and Unifying receivers) has no apt repository:
@@ -2752,6 +2985,10 @@ common_ai_tools_install() {
         info "Antigravity already installed, skipping."
     fi
 
+    # Antigravity App (Google AI desktop app — official AppImage, separate from the IDE)
+    antigravity_app_install ||
+        warn "Antigravity App setup failed; rerun it with: bash -c 'source ~/.local/scripts/bootstrap/base_functions; antigravity_app_install'"
+
     # ── curl|sh & CLI installers ─────────────────────────────────
     # Ollama (local LLM serving)
     ollama_install
@@ -2780,8 +3017,10 @@ common_ai_tools_install() {
     aider_cli_install
 }
 
-## Remove the shared AI CLI agents installed by common_ai_tools_install.
+## Remove the shared AI CLI agents and Antigravity App installed by common_ai_tools_install.
 common_ai_tools_uninstall() {
+    agy_app_uninstall
+
     rm -rf "$HOME/.opencode" 2>/dev/null || true
     rm -f "$HOME/.local/bin/opencode" 2>/dev/null || true
 
