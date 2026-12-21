@@ -149,6 +149,10 @@ make update            # Pull latest for every submodule
 make bootstrap-<os>    # Run bootstrap (arch, manjaro, ubuntu, mac, work)
 ```
 
+Use `clone-team ORG/TEAM [DEST]` to clone or fast-forward a GitHub team's
+repositories. If an empty checkout's remote has no branches, the command reports
+`skip` until the first branch is pushed. Other pull errors are still reported.
+
 Run `make audit-installation` regularly on each Unix machine to compare the
 current checkout, Stow-managed configs and aliases, packages declared by the
 active bootstrap profile, and native automations. The target changes nothing

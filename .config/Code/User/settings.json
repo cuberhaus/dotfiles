@@ -180,8 +180,6 @@
   "chat.notifyWindowOnResponseReceived": "windowNotFocused",
   "chat.agentHost.claudeAgent.enabled": true,
   "explorer.confirmDragAndDrop": false,
-  "gitlens.ai.model": "vscode",
-  "gitlens.ai.vscode.model": "copilot:gpt-4.1",
   "files.eol": "\n",
   "remote.autoForwardPortsSource": "hybrid",
   "claudeCode.preferredLocation": "panel",

@@ -11,5 +11,8 @@
   "autoTier": "intelligence",
   "contextTier": "default",
   "effortLevel": "High",
-  "planContextTier": "default"
+  "planContextTier": "default",
+  "enabledPlugins": {
+    "computer-use": true
+  }
 }

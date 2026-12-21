@@ -875,6 +875,30 @@ skip-worktree-ran" 'the script runs the repository lefthook and apply-skip-workt
     assert_contains "$script_out" '  updated   acme/delta' 'clone-team of the script reports a pulled change as updated'
     assert_contains "$script_out" '  up-to-date   acme/gamma' 'clone-team of the script keeps an unchanged repository up-to-date'
 
+    # An empty checkout should sync once its remote gets the first commit.
+    empty_remote="$stub/remotes/acme/empty"
+    git_ init -q --bare -b main "$empty_remote"
+    set_team_repos acme empty acme/empty
+    for round in clone empty other-branch first-commit; do
+        case $round in
+            clone) expected='  clone  acme/empty' ;;
+            empty) expected='  skip   acme/empty (no remote branches)' ;;
+            other-branch)
+                git_ --git-dir="$stub/remotes/acme/delta" push -q "$empty_remote" main:refs/heads/other
+                expected='  pull failed   acme/empty' ;;
+            first-commit)
+                git_ --git-dir="$stub/remotes/acme/delta" push -q "$empty_remote" main
+                expected='  updated   acme/empty' ;;
+        esac
+        run_script "$ws_script" clone-team acme/empty d
+        assert_rc 0 "clone-team empty repo ($round)"
+        assert_contains "$out" "$expected" "clone-team empty repo ($round)"
+        script_out=$out
+        run_mini "$ws_mini" 'clone-team acme/empty d'
+        assert_rc 0 "Mini clone-team empty repo ($round)"
+        assert_eq "${out//$ws_mini/<ws>}" "${script_out//$ws_script/<ws>}" "Mini clone-team empty repo ($round)"
+    done
+
     # --- git-recurse: the whole suite of the script, through Mini's copy --------------------------
     # tests/test_git_recurse.sh runs every test that goes through the command alone against
     # whatever GIT_RECURSE_UNDER_TEST names. The wrapper starts an interactive Bash, loads Mini's
