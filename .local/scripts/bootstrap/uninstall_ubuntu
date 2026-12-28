@@ -15,7 +15,6 @@ run_selected_uninstalls "Ubuntu Uninstaller" \
     base_uninstall      "Base packages (build-essential, git, zsh, ...)"    OFF \
     ubuntu_gui_uninstall "Ubuntu GUI apps (calibre, VLC, RStudio, ...)"    OFF \
     chrome_uninstall    "Google Chrome"                                     OFF \
-    openlogi_uninstall  "OpenLogi (Logitech Options+ alternative)"          OFF \
     kondo_uninstall     "kondo (project build-folder cleaner)"              OFF \
     anki_uninstall      "Anki (spaced-repetition flashcards; keeps decks)"  OFF \
     tor_browser_uninstall "Tor Browser (bundle, launcher, and profile)"     OFF \

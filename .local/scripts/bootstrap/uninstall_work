@@ -24,7 +24,6 @@ run_selected_uninstalls "Work Machine Uninstaller" \
     tor_browser_uninstall   "Tor Browser (bundle, launcher, and profile)"      OFF \
     agy_app_uninstall       "Antigravity App (desktop app; keeps profile)"     OFF \
     langtool_uninstall  "LanguageTool (grammar checker; keeps the .oxt dictionaries)" OFF \
-    openlogi_uninstall      "OpenLogi (Logitech receiver tool; keeps your settings)"  OFF \
     gui_apps_uninstall      "GUI apps (Chrome, VS Code, Cursor, Spotify, ...)" OFF
 
 if [ "$(basename "$SHELL")" == "zsh" ]; then

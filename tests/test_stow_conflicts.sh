@@ -172,13 +172,12 @@ test_dconf_directory_is_never_linked_into_the_repository() {
     teardown_case
 }
 
-# DaVinci Resolve, Antigravity CLI, OpenLogi and GitHub Copilot CLI keep app data
+# DaVinci Resolve, Antigravity CLI and GitHub Copilot CLI keep app data
 # (projects, LUTs, conversation DBs, sessions, logs) next to the one settings file that is
 # tracked. Where the parent folder is missing on a fresh machine, Stow links the whole folder
 # into the checkout, so the app would write user data inside the repository.
 RESOLVE_CONFIG=.local/share/DaVinciResolve/configs/config.user.xml
 AGY_CONFIG=.gemini/antigravity-cli/settings.json
-OPENLOGI_CONFIG=.config/openlogi/config.toml
 COPILOT_CONFIG=.copilot/settings.json
 
 setup_real_folder_case() {
@@ -319,28 +318,6 @@ test_existing_agy_folder_is_left_alone() {
         .gemini/antigravity-cli/history.jsonl
 }
 
-test_stow_folds_the_openlogi_folder_without_the_backup_step() {
-    assert_stow_folds_without_backup "$OPENLOGI_CONFIG" 'schema_version = 11' .config .config/openlogi
-}
-
-test_openlogi_folder_stays_real_so_its_data_stays_out_of_the_checkout() {
-    assert_real_folder_stays_real \
-        "$OPENLOGI_CONFIG" 'schema_version = 11' .config \
-        .config/openlogi .config/openlogi \
-        .config/openlogi/agent.lock \
-        .config/openlogi/config.toml.lock
-}
-
-test_dry_run_creates_no_openlogi_folder() {
-    assert_dry_run_creates_no_real_folder "$OPENLOGI_CONFIG" 'schema_version = 11' .config .config/openlogi
-}
-
-test_existing_openlogi_folder_is_left_alone() {
-    assert_existing_real_folder_is_left_alone \
-        "$OPENLOGI_CONFIG" 'schema_version = 11' 'schema_version = 10' \
-        .config/openlogi/agent.lock
-}
-
 test_stow_folds_the_copilot_folder_without_the_backup_step() {
     assert_stow_folds_without_backup "$COPILOT_CONFIG" '{"defaultPermissionMode":"allow-all"}' '' .copilot
 }
@@ -453,10 +430,6 @@ if [ "$STOW_AVAILABLE" = true ]; then
     test_agy_folder_stays_real_so_its_data_stays_out_of_the_checkout
     test_dry_run_creates_no_agy_folder
     test_existing_agy_folder_is_left_alone
-    test_stow_folds_the_openlogi_folder_without_the_backup_step
-    test_openlogi_folder_stays_real_so_its_data_stays_out_of_the_checkout
-    test_dry_run_creates_no_openlogi_folder
-    test_existing_openlogi_folder_is_left_alone
     test_stow_folds_the_copilot_folder_without_the_backup_step
     test_copilot_folder_stays_real_so_its_data_stays_out_of_the_checkout
     test_dry_run_creates_no_copilot_folder

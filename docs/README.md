@@ -12,3 +12,7 @@ Current notes:
 - [Ubuntu GRUB resolution and performance](UBUNTU-GRUB-PERFORMANCE.md)
 - [Gentoo bootstrap (experimental)](GENTOO-BOOTSTRAP.md)
 - [VS Code terminal renderer crash diagnosis](VSCODE-TERMINAL-CRASH-DIAGNOSIS.md)
+
+## Architecture decision records
+
+- [0001: Use native input instead of OpenLogi](adr/0001-use-native-input-instead-of-openlogi.md)

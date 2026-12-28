@@ -85,10 +85,6 @@ work_main() {
     tor_browser_install ||
         warn "Tor Browser setup failed; rerun it with: bash -c 'source ~/.local/scripts/bootstrap/base_functions; tor_browser_install'"
     ubuntu_gnome_desktop_install
-    # OpenLogi comes from GitHub releases, so the network or a changed release layout can break it;
-    # that must not abort provisioning.
-    openlogi_install ||
-        warn "OpenLogi setup failed; rerun it with: bash -c 'source ~/.local/scripts/bootstrap/base_functions; openlogi_install'"
     # The free DaVinci Resolve needs a ZIP that only you can download (Blackmagic asks for a
     # registration), and its installer asks questions, so a missing ZIP or an unattended
     # run must not abort provisioning.

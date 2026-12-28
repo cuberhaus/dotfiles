@@ -269,7 +269,6 @@ SHARED_PACKAGE_FUNCTIONS = (
     "chrome_install",
     "common_ai_tools_install",
     "common_snaps_install",
-    "openlogi_install",
     "ubuntu_cli_base_install",
     "ubuntu_desktop_base_install",
 )
@@ -764,11 +763,6 @@ def cursor_installed_outside_apt() -> bool:
         return False
 
 
-def openlogi_already_installed() -> bool:
-    """Mirror openlogi_install in base_functions: minisign is skipped when openlogi-agent is present."""
-    return shutil.which("openlogi-agent") is not None
-
-
 def tlp_not_needed_on_desktop() -> bool:
     """Mirror laptop_install in arch_functions: tlp is only installed when laptop-detect succeeds."""
     return not shutil.which("laptop-detect") or not command_succeeds(["laptop-detect"])
@@ -777,7 +771,6 @@ def tlp_not_needed_on_desktop() -> bool:
 # Packages a bootstrap also accepts from another install method or skips by design on this machine.
 ALTERNATIVE_INSTALLS = {
     Package("apt", "cursor"): cursor_installed_outside_apt,
-    Package("apt", "minisign"): openlogi_already_installed,
     Package("pacman", "tlp"): tlp_not_needed_on_desktop,
 }
 
@@ -985,7 +978,6 @@ SYSTEM_PACKAGE_PATTERNS = {
 # holds the file ("$chrome_deb"), so expected_packages cannot read it from the install line.
 DEB_FILE_PACKAGES = {
     "chrome_deb": "google-chrome-stable",
-    "openlogi_deb": "openlogi",
     "rstudio_deb": "rstudio",
     "warp_deb": "warp-terminal",
     "lms_deb": "lm-studio",

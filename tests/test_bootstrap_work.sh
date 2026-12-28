@@ -299,7 +299,6 @@ gui_apps_install() { record 'gui-apps'; }
 anki_install() { record 'anki'; }
 tor_browser_install() { record 'tor-browser'; }
 ubuntu_gnome_desktop_install() { record 'gnome-desktop'; }
-openlogi_install() { record 'openlogi'; }
 davinci_resolve_install() { record 'davinci-resolve'; }
 obsidian_vault_install() { record 'obsidian-vault'; }
 rclone_drive_mount_install() { record 'rclone-drive-mount'; }
@@ -321,7 +320,7 @@ work_main --unattended --no-stow --high-dpi=no </dev/null
 [ "$SKIP_STOW" = true ] || fail '--no-stow was not parsed'
 [ "$HIGH_DPI_CHOICE" = no ] || fail '--high-dpi was not parsed'
 
-expected_events=$'logging\nprepare-environment\ndual-boot\nsystem-update\nstow:work:true\npreparation\ninotify\nshutdown-fix\nbrightness-fix\nasusctl\nasusctl-lighting\nnvidia-install\nnvidia-display\ndev-tools\nlanguagetool\nsops\ndefault-shell\nnode\npython\nvim\ndocker\nnvidia-container-toolkit\ngcloud\ngui-apps\nanki\ntor-browser\ngnome-desktop\nopenlogi\ndavinci-resolve\nobsidian-vault\nrclone-drive-mount\nthunderbird-restore\nthunderbird-user-js\nanki-restore\nhigh-dpi-choice:no\nskip-worktree'
+expected_events=$'logging\nprepare-environment\ndual-boot\nsystem-update\nstow:work:true\npreparation\ninotify\nshutdown-fix\nbrightness-fix\nasusctl\nasusctl-lighting\nnvidia-install\nnvidia-display\ndev-tools\nlanguagetool\nsops\ndefault-shell\nnode\npython\nvim\ndocker\nnvidia-container-toolkit\ngcloud\ngui-apps\nanki\ntor-browser\ngnome-desktop\ndavinci-resolve\nobsidian-vault\nrclone-drive-mount\nthunderbird-restore\nthunderbird-user-js\nanki-restore\nhigh-dpi-choice:no\nskip-worktree'
 actual_events="$(cat "$EVENT_LOG")"
 [ "$actual_events" = "$expected_events" ] ||
     fail "unexpected work bootstrap stages:\n$actual_events"
@@ -487,21 +486,5 @@ grep -Fqx 'gnome-desktop' "$EVENT_LOG" ||
 grep -Fqx 'skip-worktree' "$EVENT_LOG" ||
     fail 'a failing Tor Browser step must not abort the rest of the work bootstrap'
 tor_browser_install() { record 'tor-browser'; }
-
-# OpenLogi comes from GitHub releases, so the network or a changed release layout can break it:
-# when it fails, provisioning must warn with the rerun command and carry on.
-openlogi_install() { record 'openlogi-failed'; return 1; }
-warn() { record "openlogi-warning:$*"; }
-: > "$EVENT_LOG"
-work_main --unattended --no-stow --high-dpi=no </dev/null
-grep -Fqx 'openlogi-failed' "$EVENT_LOG" ||
-    fail 'the failing OpenLogi step did not run'
-grep -Fq "openlogi-warning:OpenLogi setup failed; rerun it with: bash -c 'source ~/.local/scripts/bootstrap/base_functions; openlogi_install'" "$EVENT_LOG" ||
-    fail 'a failing OpenLogi step must be reported with the command that repeats it'
-grep -Fqx 'davinci-resolve' "$EVENT_LOG" ||
-    fail 'a failing OpenLogi step must not stop the stages that follow it'
-grep -Fqx 'skip-worktree' "$EVENT_LOG" ||
-    fail 'a failing OpenLogi step must not abort the rest of the work bootstrap'
-openlogi_install() { record 'openlogi'; }
 
 printf 'Work bootstrap orchestration tests passed.\n'

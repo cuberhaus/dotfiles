@@ -1125,10 +1125,7 @@ antigravity:
 
     def test_conditional_packages_are_not_flagged_missing_when_their_bootstrap_step_skips_them(self):
         audit = load_audit_module()
-        with mock.patch.object(audit.shutil, "which", side_effect=lambda cmd: "/usr/bin/openlogi-agent" if cmd == "openlogi-agent" else None):
-            self.assertTrue(audit.package_is_installed(audit.Package("apt", "minisign"), set()))
         with mock.patch.object(audit.shutil, "which", return_value=None):
-            self.assertFalse(audit.package_is_installed(audit.Package("apt", "minisign"), set()))
             self.assertTrue(audit.package_is_installed(audit.Package("pacman", "tlp"), set()))
         with (
             mock.patch.object(audit.shutil, "which", return_value="/usr/bin/laptop-detect"),
