@@ -6,7 +6,8 @@ passes; scrolling letters, a flashing solid block and noise each fail exactly th
 should catch them), then check the decoder rules, the files `--out` writes and the command line.
 The tool must never start a process (it prints the `asusctl anime gif` command, it does not run
 it), so a source scan guards that too. NumPy and Pillow are optional on a dotfiles machine; the
-tests are skipped where they are missing, like the tool itself reports.
+image and simulation tests are skipped where they are missing, while CLI help, wrapper, threshold
+and missing-dependency tests always run.
 """
 
 import importlib.util
@@ -25,11 +26,15 @@ from unittest import mock
 try:
     import numpy as np
     from PIL import Image, ImageDraw
+    HAS_DEPS = True
+    DEPS_ERROR = ""
 except ImportError as exc:
-    if __name__ == "__main__":
-        print(f"SKIP test_anime_gif_check: needs NumPy and Pillow ({exc})")
-        raise SystemExit(0)
-    raise unittest.SkipTest(f"needs NumPy and Pillow ({exc})") from exc
+    np = None
+    Image = ImageDraw = None
+    HAS_DEPS = False
+    DEPS_ERROR = str(exc)
+
+REQUIRES_DEPS = unittest.skipUnless(HAS_DEPS, f"needs NumPy and Pillow ({DEPS_ERROR})")
 
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -130,6 +135,9 @@ def setUpModule():
     work = tempfile.TemporaryDirectory(prefix="anime-gif-check-test-")
     unittest.addModuleCleanup(work.cleanup)
     root = pathlib.Path(work.name)
+    GIFS["root"] = root
+    if not HAS_DEPS:
+        return
     for name, frames in {
         "disc": disc(),
         "inverted": disc(black_on_white=True),
@@ -155,7 +163,6 @@ def setUpModule():
     disc(frames=2)[0].save(GIFS["single"])
     GIFS["corrupt"] = root / "corrupt.gif"
     GIFS["corrupt"].write_bytes(b"GIF89a\x00\x01not really a gif")
-    GIFS["root"] = root
 
 
 def analyse(name, **kwargs):
@@ -166,6 +173,7 @@ def failed_stages(report):
     return {stage["key"] for stage in report.stages if not stage["ok"]}
 
 
+@REQUIRES_DEPS
 class GeometryTests(unittest.TestCase):
     def test_lid_has_810_leds_in_the_published_row_pairs(self):
         # ASUS's mask.csv merges row pairs: 2, 4, ... 30 LEDs, then 30 for the rest of the band.
@@ -243,6 +251,7 @@ class ThresholdTests(unittest.TestCase):
         ])
 
 
+@REQUIRES_DEPS
 class ReadabilityTests(unittest.TestCase):
     def test_bold_moving_shape_passes_every_stage(self):
         report = analyse("disc")
@@ -290,6 +299,7 @@ class ReadabilityTests(unittest.TestCase):
         self.assertEqual(analyse("noise"), analyse("noise"))
 
 
+@REQUIRES_DEPS
 class DecodingTests(unittest.TestCase):
     def test_zero_frame_delay_means_100_ms_like_a_browser(self):
         self.assertEqual(analyse("zero-delay").loop_s, 1.2)
@@ -349,6 +359,7 @@ def run_cli(*args, env=None, unset=(), executable=None):
                           timeout=120, check=False)
 
 
+@REQUIRES_DEPS
 class CommandLineTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix="anime-gif-check-out-")
@@ -454,6 +465,7 @@ class TerminalStdout(io.StringIO):
         return True
 
 
+@REQUIRES_DEPS
 class ColourTests(unittest.TestCase):
     """Colour is for a terminal only: never when piped (see CommandLineTests), under NO_COLOR or with --json."""
 
@@ -517,6 +529,76 @@ class WrapperTests(unittest.TestCase):
         self.assertIn("usage: anime-gif-check", via_home.stdout)
         nowhere = run_cli("--help", executable=wrapper, env={"HOME": str(GIFS["root"])}, unset=("DOTFILES",))
         self.assertNotEqual(nowhere.returncode, 0, "with no script anywhere the wrapper must fail, not pass quietly")
+
+
+class HelpAndDependencyTests(unittest.TestCase):
+    """CLI help and argument parsing must work without NumPy or Pillow; missing libs report hints on run."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="anime-gif-check-deps-")
+        self.addCleanup(tmp.cleanup)
+        self.tmp = pathlib.Path(tmp.name)
+
+    def _shadow(self, name, modules):
+        root = self.tmp / name
+        for mod, body in modules.items():
+            pkg = root / mod
+            pkg.mkdir(parents=True)
+            (pkg / "__init__.py").write_text(body)
+        return root
+
+    def test_help_works_without_numpy_or_pillow(self):
+        shadow = self._shadow("no-deps", {
+            "numpy": "raise ImportError('numpy is not installed (simulated)')\n",
+            "PIL": "raise ImportError('Pillow is not installed (simulated)')\n",
+        })
+        for executable in (None, WRAPPER):
+            for flag in ("-h", "--help"):
+                with self.subTest(executable=executable and executable.name or SCRIPT.name, flag=flag):
+                    result = run_cli(flag, executable=executable, env={"PYTHONPATH": str(shadow)})
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stderr, "")
+                    self.assertIn("usage: anime-gif-check", result.stdout)
+                    self.assertIn("AniMe Vision lid", result.stdout)
+
+    def test_unknown_option_fails_before_importing_dependencies(self):
+        shadow = self._shadow("no-deps-opt", {
+            "numpy": "raise ImportError('numpy is not installed (simulated)')\n",
+            "PIL": "raise ImportError('Pillow is not installed (simulated)')\n",
+        })
+        result = run_cli("--bogus", executable=WRAPPER, env={"PYTHONPATH": str(shadow)})
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("anime-gif-check", result.stderr)
+        self.assertNotIn("python3-numpy", result.stderr)
+
+    def test_missing_numpy_prints_install_hints_and_exits_2(self):
+        shadow = self._shadow("no-numpy", {
+            "numpy": "raise ImportError('numpy is not installed (simulated)')\n",
+        })
+        sample = self.tmp / "sample.gif"
+        for executable in (None, WRAPPER):
+            with self.subTest(executable=executable and executable.name or SCRIPT.name):
+                result = run_cli(sample, executable=executable, env={"PYTHONPATH": str(shadow)})
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("simulated", result.stderr)
+                self.assertIn("python3-numpy", result.stderr)
+
+    def test_missing_pillow_prints_install_hints_and_exits_2(self):
+        shadow = self._shadow("no-pillow", {
+            "numpy": "",
+            "PIL": "raise ImportError('Pillow is not installed (simulated)')\n",
+        })
+        result = run_cli(self.tmp / "sample.gif", env={"PYTHONPATH": str(shadow)})
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("simulated", result.stderr)
+        self.assertIn("python3-pil", result.stderr)
+
+    def test_unknown_module_attribute_raises_attribute_error(self):
+        with self.assertRaises(AttributeError):
+            _ = agc.not_a_real_attribute
 
 
 if __name__ == "__main__":
