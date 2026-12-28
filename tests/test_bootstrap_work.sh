@@ -298,6 +298,7 @@ gcloud_install() { record 'gcloud'; }
 gui_apps_install() { record 'gui-apps'; }
 anki_install() { record 'anki'; }
 tor_browser_install() { record 'tor-browser'; }
+pomotroid_install() { record 'pomotroid'; }
 ubuntu_gnome_desktop_install() { record 'gnome-desktop'; }
 davinci_resolve_install() { record 'davinci-resolve'; }
 obsidian_vault_install() { record 'obsidian-vault'; }
@@ -320,7 +321,7 @@ work_main --unattended --no-stow --high-dpi=no </dev/null
 [ "$SKIP_STOW" = true ] || fail '--no-stow was not parsed'
 [ "$HIGH_DPI_CHOICE" = no ] || fail '--high-dpi was not parsed'
 
-expected_events=$'logging\nprepare-environment\ndual-boot\nsystem-update\nstow:work:true\npreparation\ninotify\nshutdown-fix\nbrightness-fix\nasusctl\nasusctl-lighting\nnvidia-install\nnvidia-display\ndev-tools\nlanguagetool\nsops\ndefault-shell\nnode\npython\nvim\ndocker\nnvidia-container-toolkit\ngcloud\ngui-apps\nanki\ntor-browser\ngnome-desktop\ndavinci-resolve\nobsidian-vault\nrclone-drive-mount\nthunderbird-restore\nthunderbird-user-js\nanki-restore\nhigh-dpi-choice:no\nskip-worktree'
+expected_events=$'logging\nprepare-environment\ndual-boot\nsystem-update\nstow:work:true\npreparation\ninotify\nshutdown-fix\nbrightness-fix\nasusctl\nasusctl-lighting\nnvidia-install\nnvidia-display\ndev-tools\nlanguagetool\nsops\ndefault-shell\nnode\npython\nvim\ndocker\nnvidia-container-toolkit\ngcloud\ngui-apps\nanki\ntor-browser\npomotroid\ngnome-desktop\ndavinci-resolve\nobsidian-vault\nrclone-drive-mount\nthunderbird-restore\nthunderbird-user-js\nanki-restore\nhigh-dpi-choice:no\nskip-worktree'
 actual_events="$(cat "$EVENT_LOG")"
 [ "$actual_events" = "$expected_events" ] ||
     fail "unexpected work bootstrap stages:\n$actual_events"
@@ -486,5 +487,21 @@ grep -Fqx 'gnome-desktop' "$EVENT_LOG" ||
 grep -Fqx 'skip-worktree' "$EVENT_LOG" ||
     fail 'a failing Tor Browser step must not abort the rest of the work bootstrap'
 tor_browser_install() { record 'tor-browser'; }
+
+# Pomotroid comes from an official GitHub release AppImage, so it needs the network:
+# when it fails, provisioning must warn with the rerun command and carry on.
+pomotroid_install() { record 'pomotroid-failed'; return 1; }
+warn() { record "pomotroid-warning:$*"; }
+: > "$EVENT_LOG"
+work_main --unattended --no-stow --high-dpi=no </dev/null
+grep -Fqx 'pomotroid-failed' "$EVENT_LOG" ||
+    fail 'the failing Pomotroid step did not run'
+grep -Fq "pomotroid-warning:Pomotroid setup failed; rerun it with: bash -c 'source ~/.local/scripts/bootstrap/base_functions; pomotroid_install'" "$EVENT_LOG" ||
+    fail 'a failing Pomotroid step must be reported with the command that repeats it'
+grep -Fqx 'gnome-desktop' "$EVENT_LOG" ||
+    fail 'a failing Pomotroid step must not stop the stages that follow it'
+grep -Fqx 'skip-worktree' "$EVENT_LOG" ||
+    fail 'a failing Pomotroid step must not abort the rest of the work bootstrap'
+pomotroid_install() { record 'pomotroid'; }
 
 printf 'Work bootstrap orchestration tests passed.\n'

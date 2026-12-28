@@ -1708,6 +1708,16 @@ def find_self_installed_apps(repo_root: pathlib.Path, profile: str) -> SelfInsta
             and names_file(declared, "antigravity_app_install")
         ):
             continue
+        if (
+            launcher.name == "pomotroid.desktop"
+            and program
+            in (
+                home / ".local" / "bin" / "pomotroid",
+                home / "Applications" / "pomotroid.AppImage",
+            )
+            and names_file(declared, "pomotroid_install")
+        ):
+            continue
         key = launcher.stem
         if (APP_KEY, key) in entries or (None, key) in entries:
             apps.acknowledged += 1

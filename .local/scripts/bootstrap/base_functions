@@ -2671,6 +2671,129 @@ agy_app_uninstall() {
 }
 
 ###############################################################
+# => Pomotroid install / uninstall
+###############################################################
+# Pomotroid (https://github.com/Splode/pomotroid) ships an official Linux AppImage
+# built with Tauri 2 + Rust + Svelte. Installing it in ~/Applications requires no sudo
+# and avoids the Chromium AppArmor userns profile that Electron apps need on Ubuntu 24.04+.
+# The wrapper defaults WEBKIT_DISABLE_DMABUF_RENDERER=1 (respecting any explicit user value)
+# to prevent WebKitGTK DMABUF protocol crashes on Wayland with NVIDIA drivers (upstream PR #515).
+# Pin the release version and SHA-256 digest together (check them with:
+#   gh api repos/Splode/pomotroid/releases/tags/vX.Y.Z --jq '.assets[] | {name, digest}')
+# and update the copies in tests/test_pomotroid_install.sh in the same commit.
+# Callers run this as `pomotroid_install ||`, where the shell ignores `set -e`, so every
+# step is chained and a failure warns and returns 1.
+pomotroid_install() {
+    local data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
+    local appimage="$HOME/Applications/pomotroid.AppImage"
+    local bin_wrapper="$HOME/.local/bin/pomotroid"
+    local desktop_file="$data_home/applications/pomotroid.desktop"
+    local icon_file="$data_home/icons/pomotroid.png"
+
+    if [ -x "$bin_wrapper" ] && [ -x "$appimage" ] && [ -f "$desktop_file" ]; then
+        info "Pomotroid already installed, skipping."
+        return 0
+    fi
+
+    local version="1.7.1"
+    local asset="Pomotroid_${version}_amd64.AppImage"
+    local digest="a7d19c65aae9707eb5de524689dbec9db36e90541e9a80a533ba4aee04762266"
+    local releases="https://github.com/Splode/pomotroid/releases/download/v${version}"
+    local -a fetch=(curl --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --location
+        --silent --show-error --retry 3 --retry-connrefused)
+    local arch work tool
+
+    arch="$(uname -m)"
+    case "$arch" in
+        x86_64|amd64)
+            ;;
+        *)
+            warn "Pomotroid publishes x86_64 Linux AppImage builds, not $arch."
+            return 1
+            ;;
+    esac
+
+    for tool in curl sha256sum; do
+        if ! command -v "$tool" &>/dev/null; then
+            warn "Pomotroid needs $tool to install; install it and rerun."
+            return 1
+        fi
+    done
+
+    work="${appimage}.partial"
+    rm -rf "$work"
+    info "Installing Pomotroid ${version} (AppImage)..."
+    if mkdir -p "$work" &&
+        "${fetch[@]}" --output "$work/$asset" "$releases/$asset" &&
+        printf '%s  %s\n' "$digest" "$asset" > "$work/$asset.sha256" &&
+        (cd "$work" && sha256sum --check --strict "$asset.sha256") &&
+        chmod 755 "$work/$asset" &&
+        cat > "$work/pomotroid" <<'EOF' &&
+#!/bin/sh
+# Launch Pomotroid (Pomodoro timer AppImage).
+# Avoid WebKitGTK DMABUF Wayland crashes on NVIDIA unless explicitly overridden.
+: "${WEBKIT_DISABLE_DMABUF_RENDERER:=1}"
+export WEBKIT_DISABLE_DMABUF_RENDERER
+exec "$HOME/Applications/pomotroid.AppImage" "$@"
+EOF
+        chmod 755 "$work/pomotroid" &&
+        cat > "$work/pomotroid.desktop" <<EOF &&
+[Desktop Entry]
+Type=Application
+Name=Pomotroid
+GenericName=Pomodoro Timer
+Comment=Simple and visually-pleasing Pomodoro timer
+Exec=${bin_wrapper} %U
+TryExec=${bin_wrapper}
+Icon=${icon_file}
+Terminal=false
+Categories=Utility;
+StartupNotify=true
+EOF
+        mkdir -p "$HOME/Applications" "$HOME/.local/bin" "$data_home/applications" &&
+        mv "$work/$asset" "$appimage" &&
+        mv "$work/pomotroid" "$bin_wrapper" &&
+        mv "$work/pomotroid.desktop" "$desktop_file"; then
+        rm -rf "$work"
+    else
+        rm -rf "$work"
+        warn "Pomotroid ${version} was not installed: the download or its checksum failed."
+        return 1
+    fi
+
+    if command -v update-desktop-database &>/dev/null; then
+        update-desktop-database "$data_home/applications" 2>/dev/null || true
+    fi
+
+    info "Pomotroid ${version} installed (${appimage})"
+}
+
+# Remove the Pomotroid AppImage, its ~/.local/bin/pomotroid wrapper (only while it still
+# belongs to this install), and its desktop launcher. User settings and state in
+# ~/.config/com.splode.pomotroid and ~/.local/share/com.splode.pomotroid stay untouched.
+pomotroid_uninstall() {
+    local data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
+    local appimage="$HOME/Applications/pomotroid.AppImage"
+    local bin_wrapper="$HOME/.local/bin/pomotroid"
+
+    if [ -L "$bin_wrapper" ]; then
+        case "$(readlink "$bin_wrapper")" in
+            "$appimage") rm -f "$bin_wrapper" ;;
+        esac
+    elif [ -f "$bin_wrapper" ] && grep -Fq 'Applications/pomotroid.AppImage' "$bin_wrapper"; then
+        rm -f "$bin_wrapper"
+    fi
+
+    rm -rf "$appimage" "${appimage}.partial"
+    rm -f "$data_home/applications/pomotroid.desktop"
+
+    if command -v update-desktop-database &>/dev/null && [ -d "$data_home/applications" ]; then
+        update-desktop-database "$data_home/applications" 2>/dev/null || true
+    fi
+    return 0
+}
+
+###############################################################
 # => Shared Ubuntu runtime, package sets, and desktop apps
 ###############################################################
 

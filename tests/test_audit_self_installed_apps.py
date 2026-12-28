@@ -442,6 +442,20 @@ class DeclaredTests(AppsCase):
                 found = self.find(profile, REPO_ROOT).found
                 self.assertEqual([app.key for app in found], ["antigravity-app", "zzz-declared-nowhere"])
 
+    def test_the_ubuntu_and_work_bootstraps_declare_the_pomotroid_bundle_they_install(self) -> None:
+        # Both ubuntu and work call pomotroid_install, which installs
+        # ~/Applications/pomotroid.AppImage with a ~/.local/bin/pomotroid wrapper
+        # and ~/.local/share/applications/pomotroid.desktop.
+        self.app("pomotroid", self.program(".local/bin/pomotroid"))
+        self.app("zzz-declared-nowhere", self.program("Applications/zzz.AppImage"))
+
+        for profile in ("ubuntu", "work"):
+            with self.subTest(profile=profile):
+                found = self.find(profile, REPO_ROOT).found
+                self.assertEqual([app.key for app in found], ["zzz-declared-nowhere"])
+        found_on_arch = self.find("arch", REPO_ROOT).found
+        self.assertEqual([app.key for app in found_on_arch], ["pomotroid", "zzz-declared-nowhere"])
+
 
 class AcceptedTests(AppsCase):
     def test_an_app_entry_in_the_keep_file_accepts_the_app_and_counts_it(self) -> None:

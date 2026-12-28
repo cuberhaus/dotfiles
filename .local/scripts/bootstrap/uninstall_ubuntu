@@ -18,6 +18,7 @@ run_selected_uninstalls "Ubuntu Uninstaller" \
     kondo_uninstall     "kondo (project build-folder cleaner)"              OFF \
     anki_uninstall      "Anki (spaced-repetition flashcards; keeps decks)"  OFF \
     tor_browser_uninstall "Tor Browser (bundle, launcher, and profile)"     OFF \
+    pomotroid_uninstall "Pomotroid (Pomodoro timer; keeps settings)"      OFF \
     agy_app_uninstall   "Antigravity App (desktop app; keeps profile)"      OFF \
     langtool_uninstall "LanguageTool (grammar checker; keeps the .oxt dictionaries)" OFF \
     snaps_uninstall     "Snap packages (VS Code, Discord, IDEs, ...)"      OFF \

@@ -437,6 +437,43 @@ profile while preserving `~/.config/Antigravity-App`.
 
 Run the hermetic test with `bash tests/test_antigravity_app_install.sh`.
 
+## Pomotroid
+
+[Pomotroid](https://github.com/Splode/pomotroid) is a Tauri 2 + Rust + Svelte
+Pomodoro timer. Arch and macOS still declare `tomighty` (with its config in
+`.tomighty/tomighty.conf`), while upstream `tomighty` is deprecated for Linux
+and not packaged for Ubuntu.
+
+On the `ubuntu` and `work` profiles, `pomotroid_install` (in
+`bootstrap/base_functions`) downloads the pinned official x86\_64 AppImage
+release (`v1.7.1`) from `Splode/pomotroid` on GitHub, verifies its SHA-256
+digest, and installs it into `~/Applications/pomotroid.AppImage` with a wrapper
+at `~/.local/bin/pomotroid` and a desktop launcher at
+`~/.local/share/applications/pomotroid.desktop` pointing to the tracked icon
+`~/.local/share/icons/pomotroid.png`. No `sudo` or AppArmor `userns` profile is
+needed.
+
+The launcher wrapper defaults `WEBKIT_DISABLE_DMABUF_RENDERER=1` (respecting any
+explicit user value) to avoid WebKitGTK DMABUF protocol crashes on Wayland with
+NVIDIA drivers (upstream PR #515).
+
+To bump the version, inspect the release digest with:
+
+```sh
+gh api repos/Splode/pomotroid/releases/tags/vX.Y.Z --jq '.assets[] | {name, digest}'
+```
+
+Change `version` and `digest` in `pomotroid_install` together, and update the
+copies in `tests/test_pomotroid_install.sh`. `pomotroid_install` runs
+non-fatally during provisioning, skips existing installations, and is omitted on
+`ubuntu-windows`, `arch`, and `manjaro`. Both `uninstall_ubuntu` and
+`uninstall_work` offer `pomotroid_uninstall`, which removes the AppImage, the
+managed wrapper (preserving any foreign `~/.local/bin/pomotroid`), and the
+desktop launcher while keeping `~/.config/com.splode.pomotroid` and
+`~/.local/share/com.splode.pomotroid` untouched.
+
+Run the hermetic test with `bash tests/test_pomotroid_install.sh`.
+
 ## LanguageTool: a large download outside the history
 
 LanguageTool (the grammar checker that Emacs's `flycheck-languagetool` and
