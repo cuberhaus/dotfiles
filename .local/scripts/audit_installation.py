@@ -272,6 +272,32 @@ SHARED_PACKAGE_FUNCTIONS = (
     "ubuntu_cli_base_install",
     "ubuntu_desktop_base_install",
 )
+SHARED_OPTIONAL_FUNCTIONS = (
+    "snaps_install_optional",
+    "ubuntu_bloat_install",
+)
+OPTIONAL_PACKAGE_FUNCTIONS: dict[str, tuple[str, ...]] = {
+    "arch": ("optional", "games_install", "bloat_install"),
+    "manjaro": ("optional", "games_install", "bloat_install"),
+    "ubuntu": ("snaps_install_optional", "bloat_install"),
+    "ubuntu-windows": ("bloat_install",),
+    "mac": ("optional", "bloat_install"),
+    "work": ("snaps_install_optional", "ubuntu_bloat_install"),
+}
+OPTIONAL_GROUP_LABELS = {
+    "snaps_install_optional": "snaps",
+    "ubuntu_bloat_install": "bloat",
+    "bloat_install": "bloat",
+    "games_install": "games",
+    "optional": "optional",
+}
+
+
+@dataclasses.dataclass(frozen=True, order=True)
+class OptionalPackage:
+    package: Package
+    group: str = dataclasses.field(compare=False)
+    description: str = dataclasses.field(default="", compare=False)
 
 
 def profile_bootstrap_sources(repo_root: pathlib.Path, profile: str) -> tuple[str, dict[str, str]]:
@@ -283,7 +309,7 @@ def profile_bootstrap_sources(repo_root: pathlib.Path, profile: str) -> tuple[st
     base_path = bootstrap_dir / "base_functions"
     if base_path.exists():
         base_functions = function_bodies(base_path.read_text(encoding="utf-8"))
-        for name in SHARED_PACKAGE_FUNCTIONS:
+        for name in (*SHARED_PACKAGE_FUNCTIONS, *SHARED_OPTIONAL_FUNCTIONS):
             if name in base_functions:
                 functions[name] = base_functions[name]
     functions.update(function_bodies((bootstrap_dir / functions_name).read_text(encoding="utf-8")))
@@ -297,6 +323,129 @@ def expected_packages(repo_root: pathlib.Path, profile: str) -> set[Package]:
     for name in active:
         packages.update(packages_in_function(functions[name]))
     return packages
+
+
+def package_descriptions_in_function(body: str) -> dict[str, str]:
+    """Extract inline `# description` comments for single-package array items and install lines."""
+    descriptions: dict[str, str] = {}
+    in_array = False
+    for raw_line in body.splitlines():
+        stripped = raw_line.strip()
+        if not in_array and re.match(r"^(?:local\s+)?[A-Za-z_][A-Za-z0-9_]*=\(\s*$", stripped):
+            in_array = True
+            continue
+        if in_array and stripped == ")":
+            in_array = False
+            continue
+        if "#" not in raw_line:
+            continue
+        code, comment = raw_line.split("#", 1)
+        desc = comment.strip()
+        if not desc:
+            continue
+        if in_array:
+            words = literal_arguments(code)
+            if len(words) == 1:
+                descriptions.setdefault(words[0], desc)
+            continue
+        pkgs = packages_in_function(code)
+        if len(pkgs) == 1:
+            descriptions.setdefault(next(iter(pkgs)).name, desc)
+    return descriptions
+
+
+def optional_packages(repo_root: pathlib.Path, profile: str) -> list[OptionalPackage]:
+    """Return optional packages declared for `profile`, excluding any already active."""
+    _bootstrap, functions = profile_bootstrap_sources(repo_root, profile)
+    active = expected_packages(repo_root, profile)
+    seen = {(package.manager, package.name) for package in active}
+    result: list[OptionalPackage] = []
+    available = set(functions)
+
+    for root_fn in OPTIONAL_PACKAGE_FUNCTIONS.get(profile, ()):
+        if root_fn not in functions:
+            continue
+        group = OPTIONAL_GROUP_LABELS.get(root_fn, root_fn)
+        visited: set[str] = {root_fn}
+        pending = [root_fn]
+        while pending:
+            name = pending.pop()
+            for called in called_functions(functions[name], available) - visited:
+                visited.add(called)
+                pending.append(called)
+        for name in sorted(visited):
+            body = functions[name]
+            descriptions = package_descriptions_in_function(body)
+            for package in sorted(packages_in_function(body)):
+                key = (package.manager, package.name)
+                if key in seen:
+                    continue
+                seen.add(key)
+                result.append(OptionalPackage(package, group, descriptions.get(package.name, "")))
+    return sorted(result)
+
+
+PACKAGE_QUERY_COMMANDS = {
+    "apt": "dpkg-query",
+    "pacman": "pacman",
+    "yay": "pacman",
+    "snap": "snap",
+    "brew": "brew",
+    "brew-cask": "brew",
+}
+
+
+def find_uninstalled_optional_packages(
+    optional: Sequence[OptionalPackage],
+) -> tuple[list[OptionalPackage], int]:
+    """Return (uninstalled, checked_count) for optional packages whose manager exists locally."""
+    installed_by_command: dict[str, set[str]] = {}
+    uninstalled: list[OptionalPackage] = []
+    checked = 0
+    for manager in sorted({item.package.manager for item in optional}):
+        command = PACKAGE_QUERY_COMMANDS[manager]
+        if not shutil.which(command):
+            continue
+        if command not in installed_by_command:
+            installed_by_command[command] = installed_package_names(manager)
+        installed = installed_by_command[command]
+        for item in optional:
+            if item.package.manager != manager:
+                continue
+            checked += 1
+            if not package_is_installed(item.package, installed):
+                uninstalled.append(item)
+    return sorted(uninstalled), checked
+
+
+def audit_optional_packages(repo_root: pathlib.Path, profile: str, reporter: Reporter) -> None:
+    """Notice optional packages declared for `profile` that are not installed yet."""
+    optional = optional_packages(repo_root, profile)
+    if not optional:
+        return
+    uninstalled, checked = find_uninstalled_optional_packages(optional)
+    if checked == 0:
+        return
+    print("\nOptional packages")
+    if not uninstalled:
+        reporter.result("OK", f"All {checked} optional package(s) for {profile} are installed.")
+        return
+    by_manager: dict[str, list[OptionalPackage]] = {}
+    for item in uninstalled:
+        by_manager.setdefault(item.package.manager, []).append(item)
+    for manager in sorted(by_manager):
+        items = by_manager[manager]
+        names = [item.package.name for item in items]
+        headline = f"{len(items)} optional {manager} package(s) are not installed:"
+        if manager == "snap":
+            fix = install_commands(item.package for item in items)
+        else:
+            fix = command_lines(
+                [*INSTALL_COMMANDS[manager].split(), *names],
+                output_width() - len(FIX_PREFIX),
+            )
+        reporter.result("NOTICE", notice_text(headline, names, UNDECLARED_PACKAGE_COLOR), fix)
+    print(f"  Install interactively with: {style_remedy('make install-optional')}")
 
 
 def run(command: list[str], cwd: pathlib.Path | None = None) -> subprocess.CompletedProcess[str]:
@@ -1279,7 +1428,11 @@ def find_extra_packages(repo_root: pathlib.Path, profile: str, packages: set[Pac
     Only managers the profile declares packages for are inspected. A name counts as declared when
     expected_packages or bootstrap_installed_packages names it, in any manager of the same group.
     """
-    known = packages | bootstrap_installed_packages(repo_root, profile)
+    known = (
+        packages
+        | bootstrap_installed_packages(repo_root, profile)
+        | {item.package for item in optional_packages(repo_root, profile)}
+    )
     entries = known_extra_entries(known_extra_packages_path())
     extras = ExtraPackages(found={})
     for group in sorted({MANAGER_GROUPS[package.manager] for package in packages}):
@@ -1829,6 +1982,11 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="print the packages and apps installed outside the bootstrap as manager:name and app:name, the format of the known-extra-packages file, and audit nothing else",
     )
+    parser.add_argument(
+        "--list-optional",
+        action="store_true",
+        help="print uninstalled optional packages as TSV (manager, name, group, command, description) and audit nothing else",
+    )
     return parser.parse_args()
 
 
@@ -1863,6 +2021,15 @@ def main() -> int:
             print(f"{APP_KEY}:{app.key}")
         return 0
 
+    if args.list_optional:
+        optional = optional_packages(repo_root, profile)
+        uninstalled, _ = find_uninstalled_optional_packages(optional)
+        for item in uninstalled:
+            cmd = install_commands([item.package])[0]
+            desc = item.description.replace("\t", " ").replace("\n", " ")
+            print(f"{item.package.manager}\t{item.package.name}\t{item.group}\t{cmd}\t{desc}")
+        return 0
+
     reporter = Reporter()
     print(f"dotfiles installation audit ({profile})")
     print("Read-only: no files, packages, services, or timers will be changed.")
@@ -1876,6 +2043,7 @@ def main() -> int:
     audit_editors_and_fonts(profile, reporter)
     audit_packages(packages, reporter, profile)
     audit_ide_update_channels(reporter)
+    audit_optional_packages(repo_root, profile, reporter)
     audit_extra_packages(repo_root, profile, packages, reporter)
     audit_self_installed_apps(repo_root, profile, reporter)
     audit_automations(profile, reporter)

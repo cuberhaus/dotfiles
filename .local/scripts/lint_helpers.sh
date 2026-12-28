@@ -22,6 +22,7 @@ LINT_PATTERNS=(
     '.local/scripts/*.sh'
     '.local/scripts/apply-skip-worktree'
     '.local/scripts/hooks/pre-commit'
+    '.local/scripts/install-optional'
     '.local/scripts/obsidian-reinstall-plugins'
     '.local/scripts/repair-installation'
     '.local/scripts/restore-app-data'

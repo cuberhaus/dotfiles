@@ -40,8 +40,8 @@ windows_install() {
 }
 
 bloat_install () {
-    brew install pipes-sh
-    $apt cmatrix cowsay fortune  # A cow and random quotes
+    brew install pipes-sh       # Animated terminal pipes screensaver
+    ubuntu_bloat_install
 }
 
 ensure_virtualization_groups() {
@@ -190,15 +190,6 @@ emacs_install () {
     else
         info "Doom Emacs already installed, skipping."
     fi
-}
-
-snaps_install_optional() {
-    sudo snap install android-studio --classic
-    sudo snap install eclipse --classic
-    sudo snap install flutter --classic
-    sudo snap install jupyter
-    sudo snap install postman
-    sudo snap install steam
 }
 
 snaps_install() {

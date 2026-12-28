@@ -24,7 +24,7 @@ RESTORE_WORKSPACE_SKILLS ?= 1
 
 .DEFAULT_GOAL := help
 
-.PHONY: install-omp uninstall-omp install-omo uninstall-omo
+.PHONY: install-optional install-omp uninstall-omp install-omo uninstall-omo
 
 ##@ General
 
@@ -121,6 +121,9 @@ repair: ## Re-run one idempotent setup step (REPAIR=config|aliases|environment|v
 	bash .local/scripts/repair-installation "$(REPAIR)" "$(PROFILE)"
 
 ##@ Setup
+
+install-optional: ## Interactively pick and install optional packages with fzf (PROFILE=auto|...; DRY_RUN=true previews)
+	bash .local/scripts/install-optional --profile "$(PROFILE)"
 
 install-omp: ## Install pinned Oh My Pi only (no sudo/Bun; DRY_RUN=true previews)
 	bash -c 'source .local/scripts/bootstrap/base_functions; omp_cli_install'

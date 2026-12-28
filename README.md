@@ -138,6 +138,7 @@ make install-omp       # Install pinned Oh My Pi only (keeps OpenCode/Pi)
 make install-omo       # Install pinned OmO Native too (no OpenCode plugin)
 make check             # Run tests, Gitleaks, and all linters
 make audit-installation # Report installation drift without changing the machine
+make install-optional  # Pick and install uninstalled optional packages via fzf
 make doctor            # Check tools, links, config, environment, packages, and schedules
 make config-status     # Show Stow deployment and source-checkout drift
 make config-diff       # Compare tracked configs with existing home targets
@@ -162,6 +163,9 @@ the `DOTFILES_PROFILE` line that `bootstrap-work` records in
 use `make audit-installation PROFILE=arch|manjaro|ubuntu|ubuntu-windows|mac|work`
 to override detection. Package expectations are parsed only from functions the
 selected bootstrap actually calls, so commented optional bundles are excluded.
+Uninstalled optional packages are reported as non-failing `[NOTICE]` items; run
+`make install-optional` to pick and install them interactively with `fzf` (pass
+`DRY_RUN=true` to preview).
 
 On GNOME, the audit also reports the saved Escape/Caps Lock swap and prints
 commands to toggle it, disable it, or enable it. Toggling again switches it

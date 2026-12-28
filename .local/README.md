@@ -123,7 +123,10 @@ convention and is symlinked into `$HOME/.local/` by GNU Stow.
   a `Fix:` command under an app when the place of its program proves what
   belongs to it (an AppImage, an app folder in an install prefix, a Qt
   installer's folder) and none otherwise; `--list-extra` prints them as
-  `manager:name` and `app:name`.
+  `manager:name` and `app:name`. It also lists uninstalled optional packages
+  as non-failing `[NOTICE]` findings (and as TSV via `--list-optional`),
+  which `make install-optional` (`.local/scripts/install-optional`) presents in
+  an interactive `fzf --multi` picker with a `whiptail`/`dialog`/text fallback.
 
 ## Bootstrap flow
 

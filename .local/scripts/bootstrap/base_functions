@@ -3000,6 +3000,27 @@ common_snaps_uninstall() {
     sudo snap remove telegram-desktop 2>/dev/null || true
 }
 
+## Optional snaps shared across the ubuntu and work desktop profiles (not installed by default).
+snaps_install_optional() {
+    sudo snap install android-studio --classic  # Android IDE
+    sudo snap install eclipse --classic         # Java IDE
+    sudo snap install flutter --classic         # Cross-platform UI toolkit
+    sudo snap install jupyter                   # Interactive notebooks
+    sudo snap install postman                   # API development client
+    sudo snap install steam                     # PC gaming platform
+}
+
+## Optional fun/terminal apt packages shared across the ubuntu and work profiles.
+ubuntu_bloat_install() {
+    local apt="${apt:-sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y}"
+    local packages=(
+        cmatrix                 # Matrix digital rain in the terminal
+        cowsay                  # Talking ASCII cow
+        fortune                 # Random quotes and epigrams
+    )
+    $apt "${packages[@]}"
+}
+
 ## Shared AI IDEs (Cursor, Antigravity) and CLI coding agents common to ubuntu and work.
 ## Callers must ensure vendor apt sources beforehand via ide_apt_sources_ensure.
 common_ai_tools_install() {

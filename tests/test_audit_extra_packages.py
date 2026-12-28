@@ -1055,6 +1055,7 @@ class MainTests(AuditCase):
         "audit_editors_and_fonts",
         "audit_packages",
         "audit_ide_update_channels",
+        "audit_optional_packages",
         "audit_self_installed_apps",
         "audit_automations",
     )

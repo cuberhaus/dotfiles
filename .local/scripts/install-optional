@@ -1,0 +1,186 @@
+#!/usr/bin/env bash
+# Interactively pick and install optional dotfiles packages via fzf (with uninstall_tui fallback).
+set -euo pipefail
+
+usage() {
+    cat <<'EOF'
+Usage: install-optional [--profile PROFILE] [--dry-run] [-h|--help]
+
+Interactively select uninstalled optional packages reported by audit_installation.py
+and install them using each package manager. Uses fzf --multi when available, with a
+whiptail/dialog/text checklist fallback.
+EOF
+}
+
+PROFILE="auto"
+DRY_RUN="${DRY_RUN:-false}"
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        --profile)
+            if [ $# -lt 2 ]; then
+                usage >&2
+                exit 2
+            fi
+            PROFILE="$2"
+            shift 2
+            ;;
+        --profile=*)
+            PROFILE="${1#*=}"
+            shift
+            ;;
+        --dry-run)
+            DRY_RUN=true
+            shift
+            ;;
+        *)
+            printf '\033[33mUnknown option: %s\033[0m\n' "$1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
+SCRIPT_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+AUDIT_SCRIPT="${AUDIT_SCRIPT:-$SCRIPT_DIR/audit_installation.py}"
+
+raw_rows="$(python3 "$AUDIT_SCRIPT" --profile "$PROFILE" --list-optional)"
+if [ -z "$raw_rows" ]; then
+    printf '\033[32mAll optional packages for %s are already installed.\033[0m\n' "$PROFILE"
+    exit 0
+fi
+mapfile -t rows <<< "$raw_rows"
+
+declare -a selected_rows=()
+
+if command -v fzf &>/dev/null; then
+    fzf_input=""
+    for row in "${rows[@]}"; do
+        IFS=$'\t' read -r manager name group install_cmd description <<< "$row"
+        display="$(printf '[%s] %s (%s)' "$manager" "$name" "$group")"
+        if [ -n "$description" ]; then
+            display="$(printf '%-40s %s' "$display" "$description")"
+        fi
+        fzf_input+="${display}"$'\t'"${manager}"$'\t'"${name}"$'\t'"${group}"$'\t'"${install_cmd}"$'\t'"${description}"$'\n'
+    done
+
+    fzf_status=0
+    fzf_output="$(printf '%s' "$fzf_input" | fzf \
+        --multi \
+        --delimiter=$'\t' \
+        --with-nth=1 \
+        --height=80% \
+        --layout=reverse \
+        --border \
+        --prompt='Optional packages > ' \
+        --header='TAB: toggle  CTRL-A: select all  ENTER: install  ESC: cancel' \
+        --bind='ctrl-a:toggle-all' \
+        --preview='printf "Package:  %s\nManager:  %s\nGroup:    %s\nCommand:  %s\n\n%s\n" {3} {2} {4} {5} {6}' \
+        --preview-window='down:6:wrap')" || fzf_status=$?
+
+    if [ "$fzf_status" -ne 0 ] || [ -z "$fzf_output" ]; then
+        printf '\033[34mNo optional packages selected.\033[0m\n'
+        exit 0
+    fi
+
+    while IFS=$'\t' read -r _display manager name group install_cmd description; do
+        [ -n "$manager" ] && [ -n "$name" ] || continue
+        selected_rows+=("${manager}"$'\t'"${name}"$'\t'"${group}"$'\t'"${install_cmd}"$'\t'"${description}")
+    done <<< "$fzf_output"
+else
+    # shellcheck source=/dev/null
+    source "$SCRIPT_DIR/bootstrap/uninstall_tui"
+    declare -a checklist_items=()
+    declare -A row_by_tag=()
+    for row in "${rows[@]}"; do
+        IFS=$'\t' read -r manager name group install_cmd description <<< "$row"
+        tag="${manager}:${name}"
+        label="[${manager}] ${name}"
+        [ -n "$description" ] && label+=" — ${description}"
+        checklist_items+=("$tag" "$label" "OFF")
+        row_by_tag["$tag"]="$row"
+    done
+
+    if ! choices="$(show_checklist "Optional Packages ($PROFILE)" "${checklist_items[@]}")" || [ -z "$choices" ]; then
+        printf '\033[34mNo optional packages selected.\033[0m\n'
+        exit 0
+    fi
+
+    for tag in $choices; do
+        if [ -n "${row_by_tag[$tag]+x}" ]; then
+            selected_rows+=("${row_by_tag[$tag]}")
+        fi
+    done
+fi
+
+if [ "${#selected_rows[@]}" -eq 0 ]; then
+    printf '\033[34mNo optional packages selected.\033[0m\n'
+    exit 0
+fi
+
+declare -a apt_pkgs=() pacman_pkgs=() yay_pkgs=() brew_pkgs=() brew_cask_pkgs=()
+declare -a snap_names=() snap_classic=()
+
+for row in "${selected_rows[@]}"; do
+    IFS=$'\t' read -r manager name _group install_cmd _description <<< "$row"
+    case "$manager" in
+        apt)       apt_pkgs+=("$name") ;;
+        pacman)    pacman_pkgs+=("$name") ;;
+        yay)       yay_pkgs+=("$name") ;;
+        brew)      brew_pkgs+=("$name") ;;
+        brew-cask) brew_cask_pkgs+=("$name") ;;
+        snap)
+            snap_names+=("$name")
+            if [[ "$install_cmd" == *" --classic" ]]; then
+                snap_classic+=("1")
+            else
+                snap_classic+=("0")
+            fi
+            ;;
+    esac
+done
+
+printf '\033[34mPlanned installation command(s):\033[0m\n'
+[ "${#apt_pkgs[@]}" -eq 0 ]       || printf '  sudo apt-get install -y %s\n' "${apt_pkgs[*]}"
+[ "${#pacman_pkgs[@]}" -eq 0 ]    || printf '  sudo pacman -S --needed %s\n' "${pacman_pkgs[*]}"
+[ "${#yay_pkgs[@]}" -eq 0 ]       || printf '  yay -S --needed %s\n' "${yay_pkgs[*]}"
+[ "${#brew_pkgs[@]}" -eq 0 ]      || printf '  brew install %s\n' "${brew_pkgs[*]}"
+[ "${#brew_cask_pkgs[@]}" -eq 0 ] || printf '  brew install --cask %s\n' "${brew_cask_pkgs[*]}"
+for i in "${!snap_names[@]}"; do
+    if [ "${snap_classic[$i]}" = "1" ]; then
+        printf '  sudo snap install %s --classic\n' "${snap_names[$i]}"
+    else
+        printf '  sudo snap install %s\n' "${snap_names[$i]}"
+    fi
+done
+
+if [ "$DRY_RUN" = "true" ]; then
+    printf '\033[33m[DRY RUN] No packages were installed.\033[0m\n'
+    exit 0
+fi
+
+printf '\n'
+read -r -p "Proceed with installation? [y/N] " confirm
+if [[ ! "$confirm" =~ ^([yY][eE][sS]|[yY])$ ]]; then
+    printf '\033[34mInstallation cancelled.\033[0m\n'
+    exit 0
+fi
+
+[ "${#apt_pkgs[@]}" -eq 0 ]       || sudo apt-get install -y "${apt_pkgs[@]}"
+[ "${#pacman_pkgs[@]}" -eq 0 ]    || sudo pacman -S --needed "${pacman_pkgs[@]}"
+[ "${#yay_pkgs[@]}" -eq 0 ]       || yay -S --needed "${yay_pkgs[@]}"
+[ "${#brew_pkgs[@]}" -eq 0 ]      || brew install "${brew_pkgs[@]}"
+[ "${#brew_cask_pkgs[@]}" -eq 0 ] || brew install --cask "${brew_cask_pkgs[@]}"
+for i in "${!snap_names[@]}"; do
+    if [ "${snap_classic[$i]}" = "1" ]; then
+        sudo snap install "${snap_names[$i]}" --classic
+    else
+        sudo snap install "${snap_names[$i]}"
+    fi
+done
+
+printf '\033[32mOptional package installation complete.\033[0m\n'
