@@ -36,20 +36,17 @@ import shlex
 import sys
 from typing import Callable, List, Optional, Tuple
 
-try:
-    import numpy as np
-    from PIL import Image, ImageDraw, ImageFilter, ImageSequence
-except ImportError as exc:  # numpy and Pillow are not installed by the bootstraps on purpose
-    if __name__ != "__main__":
-        raise
-    sys.stderr.write(
-        f"anime-gif-check: {exc}\n"
-        "It needs NumPy and Pillow (nothing is installed for you):\n"
-        "  Ubuntu/Debian: sudo apt install python3-numpy python3-pil\n"
-        "  Arch/Manjaro:  sudo pacman -S python-numpy python-pillow\n"
-        "  macOS:         brew install numpy pillow\n"
-    )
-    raise SystemExit(2)
+_MISSING_DEPS_HELP = (
+    "It needs NumPy and Pillow (nothing is installed for you):\n"
+    "  Ubuntu/Debian: sudo apt install python3-numpy python3-pil\n"
+    "  Arch/Manjaro:  sudo pacman -S python-numpy python-pillow\n"
+    "  macOS:         brew install numpy pillow\n"
+)
+
+_DEPS_LOADED = False
+_LAZY_ATTRS = frozenset(
+    {"np", "Image", "ImageDraw", "ImageFilter", "ImageSequence", "LEDS", "LED_CENTER", "LANCZOS", "BICUBIC"}
+)
 
 # --------------------------------------------------------------------------------------------------
 # Lid geometry and the asusctl image pipeline (validated against the real decoder, max difference 0)
@@ -68,35 +65,73 @@ PLAY_FLAGS = (f"--scale {STRIP_FLAGS['scale']} --angle {STRIP_FLAGS['angle']} "
 PX_PER_LED = 10.2
 
 
-def led_positions() -> "np.ndarray":
-    """(x, y) of every LED in LED units, in the order asusd packs them (210-LED triangle + 600-LED band)."""
+def _build_led_positions(numpy_mod) -> "np.ndarray":
     points: List[Tuple[float, float]] = []
     for y in range(68):
         width = y // 2 + 1 if y < 28 else 15
         first = 0 if y < 28 else (y - 28) // 2
         for k in range(width):
             points.append((first + k - 0.5 * (y % 2), float(y)))
-    return np.array(points, dtype=np.float64)
+    return numpy_mod.array(points, dtype=numpy_mod.float64)
 
 
-LEDS = led_positions()
-LED_CENTER = (LEDS.min(axis=0) + LEDS.max(axis=0)) * 0.5 + np.array([0.0, 1.0])
+def _load_dependencies() -> None:
+    """Import optional NumPy and Pillow on demand so CLI parsing and -h/--help work without them."""
+    global _DEPS_LOADED, np, Image, ImageDraw, ImageFilter, ImageSequence, LEDS, LED_CENTER, LANCZOS, BICUBIC
+    if _DEPS_LOADED:
+        return
+    # numpy and Pillow are not installed by the bootstraps on purpose (PEP 668).
+    import numpy as _np
+    from PIL import Image as _Image, ImageDraw as _ImageDraw, ImageFilter as _ImageFilter, ImageSequence as _ImageSequence
+
+    leds = _build_led_positions(_np)
+    led_center = (leds.min(axis=0) + leds.max(axis=0)) * 0.5 + _np.array([0.0, 1.0])
+    lanczos = getattr(_Image, "Resampling", _Image).LANCZOS
+    bicubic = getattr(_Image, "Resampling", _Image).BICUBIC
+
+    np = _np
+    Image = _Image
+    ImageDraw = _ImageDraw
+    ImageFilter = _ImageFilter
+    ImageSequence = _ImageSequence
+    LEDS = leds
+    LED_CENTER = led_center
+    LANCZOS = lanczos
+    BICUBIC = bicubic
+    _DEPS_LOADED = True
+
+
+def __getattr__(name: str):
+    if name in _LAZY_ATTRS:
+        _load_dependencies()
+        return globals()[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def led_positions() -> "np.ndarray":
+    """(x, y) of every LED in LED units, in the order asusd packs them (210-LED triangle + 600-LED band)."""
+    _load_dependencies()
+    return _build_led_positions(np)
 
 
 def _translate(x: float, y: float) -> "np.ndarray":
+    _load_dependencies()
     return np.array([[1, 0, x], [0, 1, y], [0, 0, 1]], dtype=np.float64)
 
 
 def _scale(x: float, y: float) -> "np.ndarray":
+    _load_dependencies()
     return np.array([[x, 0, 0], [0, y, 0], [0, 0, 1]], dtype=np.float64)
 
 
 def _rotate(a: float) -> "np.ndarray":
+    _load_dependencies()
     c, s = math.cos(a), math.sin(a)
     return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]], dtype=np.float64)
 
 
 def px_from_led(width: int, height: int, scale: float, angle: float, tx: float, ty: float) -> "np.ndarray":
+    _load_dependencies()
     base = min(PHYS_W / width, PHYS_H / height)
     led_from_px = (
         _translate(*LED_CENTER)
@@ -111,6 +146,7 @@ def px_from_led(width: int, height: int, scale: float, angle: float, tx: float, 
 def led_values(gray: "np.ndarray", scale: float = 1.0, angle: float = 0.0, tx: float = 0.0,
                ty: float = 0.0, bright: float = 1.0) -> "np.ndarray":
     """Brightness (0-255) of the 810 LEDs for one opaque grayscale frame of shape (height, width)."""
+    _load_dependencies()
     height, width = gray.shape
     m = px_from_led(width, height, scale, angle, tx, ty)
     du = m[:2, :2] @ np.array([-0.5, 0.5])
@@ -135,6 +171,7 @@ def led_values(gray: "np.ndarray", scale: float = 1.0, angle: float = 0.0, tx: f
 
 def render(values: "np.ndarray", px_per_cm: float = 13.0) -> "Image.Image":
     """Draw the 810 LEDs (matrix orientation, LED row 0 on top) the way the lid would show them."""
+    _load_dependencies()
     margin = 0.6
     xs, ys = LEDS[:, 0] * SCALE_X, LEDS[:, 1] * SCALE_Y
     x_off = -xs.min() + margin
@@ -161,9 +198,6 @@ SIGMA = 4.5  # canvas px: about half of one LED footprint
 MAX_UPSCALE = 14.0
 COLOUR_BLEND = 0.5  # 1.0 = Rec.709 luma, 0.0 = brightest channel. Half and half keeps blue/red sprites visible.
 
-LANCZOS = getattr(Image, "Resampling", Image).LANCZOS
-BICUBIC = getattr(Image, "Resampling", Image).BICUBIC
-
 
 class Skip(Exception):
     """The GIF cannot be scored (too few frames, empty, not strip space...)."""
@@ -171,6 +205,7 @@ class Skip(Exception):
 
 def decode(path: Path, max_frames: int) -> Tuple["np.ndarray", List[int]]:
     """(n, h, w) brightness 0..1 composited on black, plus frame delays in ms."""
+    _load_dependencies()
     frames: List["np.ndarray"] = []
     delays: List[int] = []
     with Image.open(path) as im:
@@ -198,6 +233,7 @@ def decode(path: Path, max_frames: int) -> Tuple["np.ndarray", List[int]]:
 
 def fix_background(a: "np.ndarray") -> Tuple["np.ndarray", str]:
     """Light backgrounds are inverted and coloured ones subtracted, so the subject is what lights up."""
+    _load_dependencies()
     ring = np.concatenate([a[:, 0, :].ravel(), a[:, -1, :].ravel(), a[:, :, 0].ravel(), a[:, :, -1].ravel()])
     bg = float(np.median(ring))
     if bg > 0.55:
@@ -209,6 +245,7 @@ def fix_background(a: "np.ndarray") -> Tuple["np.ndarray", str]:
 
 def fit_to_strip(a: "np.ndarray") -> Tuple["np.ndarray", float]:
     """Crop to the content of the whole animation and fit it into the canvas. Returns (uint8, fg_box)."""
+    _load_dependencies()
     ys, xs = np.where((a > 0.2).any(axis=0))
     if len(xs) < 12:
         raise Skip("no visible content")
@@ -231,6 +268,7 @@ def fit_to_strip(a: "np.ndarray") -> Tuple["np.ndarray", float]:
 
 def auto_levels(u8: "np.ndarray") -> "np.ndarray":
     """Lift dim animations (gain up to 3x) so the 99th percentile of the lit pixels reaches 95%."""
+    _load_dependencies()
     f = u8.astype(np.float32) / 255.0
     sample = f[:, ::4, ::4]
     fg = sample[sample > 0.05]
@@ -244,6 +282,7 @@ def auto_levels(u8: "np.ndarray") -> "np.ndarray":
 
 def prepare(path: Path, strip_space: bool, max_frames: int) -> Tuple["np.ndarray", List[int], float, str]:
     """The canvas frames the lid would receive: (uint8 n x 160 x 702, delays, fg_box, background mode)."""
+    _load_dependencies()
     a, delays = decode(path, max_frames)
     if strip_space:  # already authored for the lid: only the size is checked
         if a.shape[1:] != (CANVAS_H, CANVAS_W):
@@ -264,6 +303,7 @@ def prepare(path: Path, strip_space: bool, max_frames: int) -> Tuple["np.ndarray
 
 def detail_loss(u8: "np.ndarray") -> float:
     """Share of the picture's light that lives below the LED resolution (flat shapes ~0, faces high)."""
+    _load_dependencies()
     low = np.asarray(Image.fromarray(u8).filter(ImageFilter.GaussianBlur(SIGMA)), dtype=np.float32)
     f = u8.astype(np.float32)
     return float(np.abs(f - low).sum() / (f.sum() + 1e-6))
@@ -271,11 +311,13 @@ def detail_loss(u8: "np.ndarray") -> float:
 
 def simulate(u8: "np.ndarray") -> "np.ndarray":
     """(n, 810) LED brightness 0-255 for every frame, with the strip-space flags."""
+    _load_dependencies()
     return np.stack([led_values(f.astype(np.float64), **STRIP_FLAGS) for f in u8])
 
 
 def flicker_swings(led: "np.ndarray", loop_s: float) -> float:
     """Large whole-lid brightness swings per second (frame to frame change of the total light above 30%)."""
+    _load_dependencies()
     total = led.astype(np.float64).sum(axis=1)
     step = np.abs(np.diff(np.r_[total, total[:1]])) / max(float(total.max()), 1.0)
     return float((step > 0.30).sum() / loop_s) if loop_s else 0.0
@@ -296,6 +338,7 @@ SOLID_FILL = 0.88    # share of the bounding box that is bright in the fullest f
 
 def _components(mask: "np.ndarray") -> List[Tuple[int, int, int, int, int]]:
     """8-connected components as (x0, y0, x1, y1, area)."""
+    _load_dependencies()
     h, w = mask.shape
     seen = np.zeros_like(mask, dtype=bool)
     out = []
@@ -324,6 +367,7 @@ def _components(mask: "np.ndarray") -> List[Tuple[int, int, int, int, int]]:
 
 def letters_in_frame(frame_u8: "np.ndarray") -> int:
     """Length of the longest contiguous chain of similar-height blobs of varied width on one line."""
+    _load_dependencies()
     f = frame_u8[: frame_u8.shape[0] // TEXT_DS * TEXT_DS, : frame_u8.shape[1] // TEXT_DS * TEXT_DS].astype(np.float32)
     ds = f.reshape(f.shape[0] // TEXT_DS, TEXT_DS, f.shape[1] // TEXT_DS, TEXT_DS).max(axis=(1, 3))
     peak = ds.max()
@@ -364,6 +408,7 @@ def letters_in_frame(frame_u8: "np.ndarray") -> int:
 
 
 def is_text_like(u8: "np.ndarray") -> bool:
+    _load_dependencies()
     idx = np.linspace(0, len(u8) - 1, min(8, len(u8))).astype(int)
     counts = [letters_in_frame(u8[i]) for i in idx]
     return max(counts) >= TEXT_NEED_ONE or sum(1 for c in counts if c >= TEXT_NEED_FEW) >= 3
@@ -371,6 +416,7 @@ def is_text_like(u8: "np.ndarray") -> bool:
 
 def solid_fill(u8: "np.ndarray") -> float:
     """Share of the content's bounding box that is bright (>50% of peak) in the fullest frame."""
+    _load_dependencies()
     on = u8 > 0.5 * float(u8.max())
     fullest = int(on.reshape(len(u8), -1).sum(axis=1).argmax())
     ink = on.any(axis=0)
@@ -450,6 +496,7 @@ STAGES: Tuple[Stage, ...] = (
 def analyse(path: Path, strip_space: bool = False, max_frames: int = MAX_FRAMES
             ) -> Tuple[Report, Optional["np.ndarray"], Optional[List[int]], Optional["np.ndarray"]]:
     """Run one GIF through the pipeline. Returns (report, canvas frames, delays, LED values) or Nones on skip."""
+    _load_dependencies()
     report = Report(path=str(path))
     try:
         u8, delays, fg_box, background = prepare(path, strip_space, max_frames)
@@ -491,11 +538,13 @@ def analyse(path: Path, strip_space: bool = False, max_frames: int = MAX_FRAMES
 
 def save_lid_gif(u8: "np.ndarray", delays: List[int], out: Path) -> None:
     """An opaque grayscale GIF (R=G=B) that asusctl reads as brightness."""
+    _load_dependencies()
     images = [Image.fromarray(f, "L") for f in u8]
     images[0].save(out, save_all=True, append_images=images[1:], duration=delays, loop=0, optimize=False, disposal=1)
 
 
 def save_preview_gif(led: "np.ndarray", delays: List[int], out: Path) -> None:
+    _load_dependencies()
     frames = [render(v) for v in led]
     frames[0].save(out, save_all=True, append_images=frames[1:], duration=delays, loop=0, optimize=False)
 
@@ -503,6 +552,7 @@ def save_preview_gif(led: "np.ndarray", delays: List[int], out: Path) -> None:
 def write_outputs(out_dir: Path, name: str, u8: "np.ndarray", delays: List[int], led: "np.ndarray",
                   force: bool) -> Tuple[List[Path], List[Path]]:
     """Write NAME.lid.gif and NAME.preview.gif without replacing existing files unless forced."""
+    _load_dependencies()
     written: List[Path] = []
     skipped: List[Path] = []
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -575,6 +625,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[List[str]] = None) -> int:
     args = build_parser().parse_args(argv)
+    try:
+        _load_dependencies()
+    except ImportError as exc:
+        sys.stderr.write(f"anime-gif-check: {exc}\n{_MISSING_DEPS_HELP}")
+        return 2
     style = Style(sys.stdout.isatty() and "NO_COLOR" not in os.environ and not args.json)
     out_dir = Path(args.out).expanduser() if args.out else None
     reports: List[Report] = []
