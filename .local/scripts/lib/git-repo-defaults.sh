@@ -1,20 +1,38 @@
 #!/usr/bin/env bash
 # Shared post-clone/pull git configuration for clone-all, clone-team, etc.
 
+resolve_repo_subdir() {
+    local topics="${1:-}"
+    case ",$topics," in
+        *,hackathon,*|*,datathon,*) printf 'hackathons\n' ;;
+        *,upc,*|*,coursework,*)     printf 'coursework\n' ;;
+        *)                          printf '\n' ;;
+    esac
+}
+
 resolve_repo_dir() {
     local nameWithOwner="$1"
+    local subdir="${2:-}"
     local repoName="${nameWithOwner##*/}"
+    local preferred="$repoName"
+    if [ -n "$subdir" ]; then
+        preferred="$subdir/$repoName"
+    fi
 
-    if [ -d "$nameWithOwner/.git" ]; then
+    if [ -n "$subdir" ] && [ -d "$preferred/.git" ]; then
+        printf '%s\n' "$preferred"
+    elif [ -d "$nameWithOwner/.git" ]; then
         printf '%s\n' "$nameWithOwner"
     elif [ -d "$repoName/.git" ]; then
         printf '%s\n' "$repoName"
+    elif [ -n "$subdir" ] && [ -e "$preferred" ]; then
+        printf '%s\n' "$preferred"
     elif [ -e "$nameWithOwner" ]; then
         printf '%s\n' "$nameWithOwner"
     elif [ -e "$repoName" ]; then
         printf '%s\n' "$repoName"
     else
-        printf '%s\n' "$repoName"
+        printf '%s\n' "$preferred"
     fi
 }
 

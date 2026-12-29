@@ -199,20 +199,38 @@ add_pat() {
 # They stay above the aliases on purpose: Bash builds the aliases that exist when a function is
 # defined into its body, so a later alias for grep, rm, ... cannot change what runs here.
 
+_clone_repo_subdir() {
+    local topics="${1:-}"
+    case ",$topics," in
+        *,hackathon,*|*,datathon,*) printf 'hackathons\n' ;;
+        *,upc,*|*,coursework,*)     printf 'coursework\n' ;;
+        *)                          printf '\n' ;;
+    esac
+}
+
 _clone_repo_dir() {
     local nameWithOwner="$1"
+    local subdir="${2:-}"
     local repoName="${nameWithOwner##*/}"
+    local preferred="$repoName"
+    if [ -n "$subdir" ]; then
+        preferred="$subdir/$repoName"
+    fi
 
-    if [ -d "$nameWithOwner/.git" ]; then
+    if [ -n "$subdir" ] && [ -d "$preferred/.git" ]; then
+        printf '%s\n' "$preferred"
+    elif [ -d "$nameWithOwner/.git" ]; then
         printf '%s\n' "$nameWithOwner"
     elif [ -d "$repoName/.git" ]; then
         printf '%s\n' "$repoName"
+    elif [ -n "$subdir" ] && [ -e "$preferred" ]; then
+        printf '%s\n' "$preferred"
     elif [ -e "$nameWithOwner" ]; then
         printf '%s\n' "$nameWithOwner"
     elif [ -e "$repoName" ]; then
         printf '%s\n' "$repoName"
     else
-        printf '%s\n' "$repoName"
+        printf '%s\n' "$preferred"
     fi
 }
 
@@ -304,8 +322,13 @@ Usage: clone-all [OWNER]
 
 Clone every repository of a GitHub owner, or fast-forward the ones already present,
 with one status line per repository. Run it from the directory that should hold the
-checkouts (for example ~/cuberhaus). A repository may live flat (./cv) or nested
-(./cuberhaus/cv), and an existing .git wins.
+checkouts (for example ~/cuberhaus). New clones are grouped by GitHub topic:
+  hackathon, datathon -> ./hackathons/<repo>
+  upc, coursework     -> ./coursework/<repo>
+  everything else     -> ./<repo>
+Existing flat git checkouts (./<repo>) matching a topic folder are automatically
+moved into it when the destination does not already exist. Owner-nested checkouts
+(./<owner>/<repo>) and non-git paths stay where they are.
 
 OWNER defaults to $CLONE_ALL_OWNER, then to the account gh is signed in as.
 
@@ -374,17 +397,46 @@ EOF
     fi
 
     process_repo() {
-        local nameWithOwner="$1"
-        local dir
-        dir="$(_clone_repo_dir "$nameWithOwner")"
+        local spec="$1"
+        local nameWithOwner="${spec%%|*}"
+        local topics=""
+        case "$spec" in
+            *\|*) topics="${spec#*|}" ;;
+        esac
+        local subdir dir
+        local repoName="${nameWithOwner##*/}"
+        local moved=0
+        local move_failed=0
+        subdir="$(_clone_repo_subdir "$topics")"
+        dir="$(_clone_repo_dir "$nameWithOwner" "$subdir")"
         local attempt output status label before after
 
-        if [ -d "$dir/.git" ]; then
+        if [ -n "$subdir" ] && [ "$dir" = "$repoName" ] && [ -d "$dir/.git" ] && [ ! -e "$subdir/$repoName" ]; then
+            mkdir -p "$subdir"
+            if output=$(command mv "$dir" "$subdir/$repoName" 2>&1); then
+                dir="$subdir/$repoName"
+                moved=1
+            else
+                label="${C_RED}move failed${C_RESET}"
+                status=1
+                move_failed=1
+            fi
+        fi
+
+        if [ "$move_failed" -ne 0 ]; then
+            :
+        elif [ -d "$dir/.git" ]; then
             # A quiet pull prints nothing even when it moves HEAD, so compare HEAD instead.
             before=$(git -C "$dir" rev-parse HEAD 2>/dev/null)
             if output=$(git -C "$dir" pull --ff-only --quiet --jobs=4 2>&1); then
                 after=$(git -C "$dir" rev-parse HEAD 2>/dev/null)
-                if [ "$before" = "$after" ]; then
+                if [ "$moved" -eq 1 ]; then
+                    if [ "$before" = "$after" ]; then
+                        label="${C_BLUE}moved${C_RESET}"
+                    else
+                        label="${C_GREEN}moved+updated${C_RESET}"
+                    fi
+                elif [ "$before" = "$after" ]; then
                     label="${C_DIM}up-to-date${C_RESET}"
                 else
                     label="${C_GREEN}updated${C_RESET}"
@@ -399,6 +451,9 @@ EOF
             output=""
             status=0
         else
+            case "$dir" in
+                */*) mkdir -p "${dir%/*}" ;;
+            esac
             attempt=1
             status=1
             while [ "$attempt" -le "$clone_retries" ]; do
@@ -431,10 +486,11 @@ EOF
     }
     # Each repository runs in its own bash (xargs below), which sees only exported functions:
     # process_repo calls the other two.
-    export -f _clone_repo_dir _clone_configure_repo process_repo
+    export -f _clone_repo_subdir _clone_repo_dir _clone_configure_repo process_repo
     export C_RESET C_GREEN C_BLUE C_YELLOW C_RED C_DIM clone_retries
 
-    gh repo list "$orgname" --limit 1000 --json nameWithOwner -q '.[].nameWithOwner' \
+    gh repo list "$orgname" --limit 1000 --json nameWithOwner,repositoryTopics \
+        -q '.[] | "\(.nameWithOwner)|\((.repositoryTopics // []) | map(.name) | join(","))"' \
         | xargs -P "$max_jobs" -I {} bash -c 'process_repo "$@"' _ {}
 )
 

@@ -424,6 +424,88 @@ $(status_line up-to-date misc/nest)" 'an existing plain folder is skipped and a 
 assert_eq "$(<"$ws/plain/note")" 'mine' 'the skipped folder is untouched'
 [[ ! -e $ws/nest ]] || fail 'a flat copy was cloned next to the nested checkout'
 
+# --- GitHub topics route new clones and migrate existing flat git checkouts ---------------------
+make_remote topics/hack
+make_remote topics/data
+make_remote topics/lab
+make_remote topics/thesis
+make_remote topics/both
+make_remote topics/plain
+make_remote topics/existing
+make_remote topics/existing-behind
+make_remote topics/blocked
+make_remote topics/plaindir
+make_remote topics/ownernest
+set_repos topics \
+    'topics/hack|hackathon,python' \
+    'topics/data|datathon' \
+    'topics/lab|upc,cpp' \
+    'topics/thesis|coursework,bachelors-thesis' \
+    'topics/both|upc,hackathon' \
+    'topics/plain|personal' \
+    'topics/existing|hackathon' \
+    'topics/existing-behind|upc' \
+    'topics/blocked|hackathon' \
+    'topics/plaindir|hackathon' \
+    'topics/ownernest|hackathon'
+ws="$(new_ws all-topics)"
+git clone -q "$stub/remotes/topics/existing" "$ws/existing" 2>/dev/null
+git clone -q "$stub/remotes/topics/existing-behind" "$ws/existing-behind" 2>/dev/null
+advance_remote topics/existing-behind
+git clone -q "$stub/remotes/topics/blocked" "$ws/blocked" 2>/dev/null
+mkdir -p "$ws/hackathons/blocked"
+printf 'keep\n' >"$ws/hackathons/blocked/sentinel"
+mkdir -p "$ws/plaindir"
+printf 'mine\n' >"$ws/plaindir/note"
+git clone -q "$stub/remotes/topics/ownernest" "$ws/topics/ownernest" 2>/dev/null
+run_mini "$ws" 'clone-all topics'
+assert_rc 0 'clone-all topics fresh'
+assert_eq "$(sorted "$out")" "$(status_line cloned topics/both)
+$(status_line cloned topics/data)
+$(status_line cloned topics/hack)
+$(status_line cloned topics/lab)
+$(status_line cloned topics/plain)
+$(status_line cloned topics/thesis)
+$(status_line moved topics/existing)
+$(status_line moved+updated topics/existing-behind)
+$(status_line 'skipped (not a git repo)' topics/plaindir)
+$(status_line up-to-date topics/blocked)
+$(status_line up-to-date topics/ownernest)" 'topic-routed clones and migrations print expected lines'
+for expected_path in \
+    hackathons/hack \
+    hackathons/data \
+    hackathons/both \
+    hackathons/existing \
+    coursework/lab \
+    coursework/thesis \
+    coursework/existing-behind \
+    plain \
+    blocked \
+    topics/ownernest; do
+    [[ -d $ws/$expected_path/.git ]] || fail "expected checkout at $expected_path"
+done
+[[ ! -e $ws/existing ]] || fail 'migrated flat checkout must not remain at root'
+[[ ! -e $ws/existing-behind ]] || fail 'migrated behind flat checkout must not remain at root'
+[[ ! -e $ws/coursework/both ]] || fail 'hackathon topic must take precedence over upc'
+[[ ! -e $ws/hackathons/blocked/.git ]] || fail 'blocked destination must not be overwritten'
+assert_eq "$(<"$ws/hackathons/blocked/sentinel")" 'keep' 'blocked destination sentinel must stay intact'
+[[ -d $ws/plaindir && ! -e $ws/hackathons/plaindir ]] || fail 'non-git plaindir must not be moved'
+assert_eq "$(<"$ws/plaindir/note")" 'mine' 'non-git plaindir contents must stay intact'
+[[ ! -e $ws/hackathons/ownernest ]] || fail 'owner-nested checkout must not be moved'
+run_mini "$ws" 'clone-all topics'
+assert_rc 0 'clone-all topics second run'
+assert_eq "$(sorted "$out")" "$(status_line 'skipped (not a git repo)' topics/plaindir)
+$(status_line up-to-date topics/blocked)
+$(status_line up-to-date topics/both)
+$(status_line up-to-date topics/data)
+$(status_line up-to-date topics/existing)
+$(status_line up-to-date topics/existing-behind)
+$(status_line up-to-date topics/hack)
+$(status_line up-to-date topics/lab)
+$(status_line up-to-date topics/ownernest)
+$(status_line up-to-date topics/plain)
+$(status_line up-to-date topics/thesis)" 'topic-routed second run is up-to-date'
+
 # --- a checkout that was already there is prepared as well --------------------------------------
 # The settings are applied after the pull, which is how an older clone gets hooks and an identity.
 make_remote cuberhaus/prep1
@@ -822,9 +904,13 @@ if ((BASH_VERSINFO[0] >= 4)); then
     # checkout (hooks path, identity, lefthook, skip-worktree).
     make_remote cuberhaus/pall-one node_modules/.bin/lefthook lefthook.yml .local/scripts/apply-skip-worktree
     make_remote acme/pall-two
-    set_repos parity-all cuberhaus/pall-one acme/pall-two
+    make_remote cuberhaus/pall-hack
+    make_remote cuberhaus/pall-move
+    set_repos parity-all cuberhaus/pall-one acme/pall-two 'cuberhaus/pall-hack|hackathon,python' 'cuberhaus/pall-move|upc'
     ws_script="$(new_ws parity-all-script)"
     ws_mini="$(new_ws parity-all-mini)"
+    git clone -q "$stub/remotes/cuberhaus/pall-move" "$ws_script/pall-move" 2>/dev/null
+    git clone -q "$stub/remotes/cuberhaus/pall-move" "$ws_mini/pall-move" 2>/dev/null
     for round in fresh again moved; do
         [[ $round == moved ]] && advance_remote cuberhaus/pall-one
         run_script "$ws_script" clone-all parity-all
@@ -834,19 +920,25 @@ if ((BASH_VERSINFO[0] >= 4)); then
         assert_eq "$(sorted "$out")" "$(sorted "$script_out")" "clone-all ($round) prints what the script prints"
         assert_eq "$err" "$script_err" "clone-all ($round) writes to stderr what the script writes"
         assert_eq "$script_err" '' "clone-all ($round) of the script writes nothing to stderr"
-        for repo in pall-one pall-two; do
+        for repo in pall-one pall-two hackathons/pall-hack coursework/pall-move; do
             assert_eq "$(settings "$ws_mini/$repo")" "$(settings "$ws_script/$repo")" \
                 "clone-all ($round) writes the settings the script writes in $repo"
             assert_eq "$(markers "$ws_mini/$repo")" "$(markers "$ws_script/$repo")" \
                 "clone-all ($round) runs the hooks the script runs in $repo"
         done
         case $round in
-            fresh) expected="$(status_line cloned cuberhaus/pall-one)
-$(status_line cloned acme/pall-two)" ;;
-            again) expected="$(status_line up-to-date cuberhaus/pall-one)
-$(status_line up-to-date acme/pall-two)" ;;
-            moved) expected="$(status_line updated cuberhaus/pall-one)
-$(status_line up-to-date acme/pall-two)" ;;
+            fresh) expected="$(status_line cloned acme/pall-two)
+$(status_line cloned cuberhaus/pall-hack)
+$(status_line cloned cuberhaus/pall-one)
+$(status_line moved cuberhaus/pall-move)" ;;
+            again) expected="$(status_line up-to-date acme/pall-two)
+$(status_line up-to-date cuberhaus/pall-hack)
+$(status_line up-to-date cuberhaus/pall-move)
+$(status_line up-to-date cuberhaus/pall-one)" ;;
+            moved) expected="$(status_line up-to-date acme/pall-two)
+$(status_line up-to-date cuberhaus/pall-hack)
+$(status_line up-to-date cuberhaus/pall-move)
+$(status_line updated cuberhaus/pall-one)" ;;
         esac
         assert_eq "$(sorted "$script_out")" "$(sorted "$expected")" "clone-all ($round) of the script prints the expected lines"
     done
