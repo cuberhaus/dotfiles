@@ -430,6 +430,8 @@ make_remote topics/data
 make_remote topics/lab
 make_remote topics/thesis
 make_remote topics/both
+make_remote topics/career
+make_remote topics/cv-flat
 make_remote topics/plain
 make_remote topics/existing
 make_remote topics/existing-behind
@@ -442,6 +444,8 @@ set_repos topics \
     'topics/lab|upc,cpp' \
     'topics/thesis|coursework,bachelors-thesis' \
     'topics/both|upc,hackathon' \
+    'topics/career|job-search,resume' \
+    'topics/cv-flat|cv' \
     'topics/plain|personal' \
     'topics/existing|hackathon' \
     'topics/existing-behind|upc' \
@@ -449,6 +453,7 @@ set_repos topics \
     'topics/plaindir|hackathon' \
     'topics/ownernest|hackathon'
 ws="$(new_ws all-topics)"
+git clone -q "$stub/remotes/topics/cv-flat" "$ws/cv-flat" 2>/dev/null
 git clone -q "$stub/remotes/topics/existing" "$ws/existing" 2>/dev/null
 git clone -q "$stub/remotes/topics/existing-behind" "$ws/existing-behind" 2>/dev/null
 advance_remote topics/existing-behind
@@ -461,11 +466,13 @@ git clone -q "$stub/remotes/topics/ownernest" "$ws/topics/ownernest" 2>/dev/null
 run_mini "$ws" 'clone-all topics'
 assert_rc 0 'clone-all topics fresh'
 assert_eq "$(sorted "$out")" "$(status_line cloned topics/both)
+$(status_line cloned topics/career)
 $(status_line cloned topics/data)
 $(status_line cloned topics/hack)
 $(status_line cloned topics/lab)
 $(status_line cloned topics/plain)
 $(status_line cloned topics/thesis)
+$(status_line moved topics/cv-flat)
 $(status_line moved topics/existing)
 $(status_line moved+updated topics/existing-behind)
 $(status_line 'skipped (not a git repo)' topics/plaindir)
@@ -479,11 +486,15 @@ for expected_path in \
     coursework/lab \
     coursework/thesis \
     coursework/existing-behind \
+    personal/career \
+    personal/cv-flat \
     plain \
     blocked \
     topics/ownernest; do
     [[ -d $ws/$expected_path/.git ]] || fail "expected checkout at $expected_path"
 done
+[[ ! -e $ws/cv-flat ]] || fail 'migrated flat cv checkout must not remain at root'
+[[ ! -e $ws/personal/plain ]] || fail 'generic personal topic must stay at root'
 [[ ! -e $ws/existing ]] || fail 'migrated flat checkout must not remain at root'
 [[ ! -e $ws/existing-behind ]] || fail 'migrated behind flat checkout must not remain at root'
 [[ ! -e $ws/coursework/both ]] || fail 'hackathon topic must take precedence over upc'
@@ -497,6 +508,8 @@ assert_rc 0 'clone-all topics second run'
 assert_eq "$(sorted "$out")" "$(status_line 'skipped (not a git repo)' topics/plaindir)
 $(status_line up-to-date topics/blocked)
 $(status_line up-to-date topics/both)
+$(status_line up-to-date topics/career)
+$(status_line up-to-date topics/cv-flat)
 $(status_line up-to-date topics/data)
 $(status_line up-to-date topics/existing)
 $(status_line up-to-date topics/existing-behind)

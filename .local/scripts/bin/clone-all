@@ -10,9 +10,9 @@
 #
 # Run from the directory that should contain checkouts (e.g. ~/cuberhaus).
 # Repos may live flat (./cv), nested under owner (./cuberhaus/cv), or in a topic
-# folder (./hackathons/<repo>, ./coursework/<repo>); existing flat git checkouts
-# matching a topic folder are moved into it automatically when the destination
-# does not already exist.
+# folder (./hackathons/<repo>, ./coursework/<repo>, ./personal/<repo>); existing
+# flat git checkouts matching a topic folder are moved into it automatically when
+# the destination does not already exist.
 
 usage() {
     cat <<'EOF'
@@ -21,9 +21,10 @@ Usage: clone-all [OWNER]
 Clone every repository of a GitHub owner, or fast-forward the ones already present,
 with one status line per repository. Run it from the directory that should hold the
 checkouts (for example ~/cuberhaus). New clones are grouped by GitHub topic:
-  hackathon, datathon -> ./hackathons/<repo>
-  upc, coursework     -> ./coursework/<repo>
-  everything else     -> ./<repo>
+  hackathon, datathon                   -> ./hackathons/<repo>
+  upc, coursework                       -> ./coursework/<repo>
+  job-search, interview-prep, cv, resume -> ./personal/<repo>
+  everything else                       -> ./<repo>
 Existing flat git checkouts (./<repo>) matching a topic folder are automatically
 moved into it when the destination does not already exist. Owner-nested checkouts
 (./<owner>/<repo>) and non-git paths stay where they are.

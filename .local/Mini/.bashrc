@@ -202,9 +202,10 @@ add_pat() {
 _clone_repo_subdir() {
     local topics="${1:-}"
     case ",$topics," in
-        *,hackathon,*|*,datathon,*) printf 'hackathons\n' ;;
-        *,upc,*|*,coursework,*)     printf 'coursework\n' ;;
-        *)                          printf '\n' ;;
+        *,hackathon,*|*,datathon,*)                         printf 'hackathons\n' ;;
+        *,upc,*|*,coursework,*)                             printf 'coursework\n' ;;
+        *,job-search,*|*,interview-prep,*|*,cv,*|*,resume,*) printf 'personal\n' ;;
+        *)                                                  printf '\n' ;;
     esac
 }
 
@@ -323,9 +324,10 @@ Usage: clone-all [OWNER]
 Clone every repository of a GitHub owner, or fast-forward the ones already present,
 with one status line per repository. Run it from the directory that should hold the
 checkouts (for example ~/cuberhaus). New clones are grouped by GitHub topic:
-  hackathon, datathon -> ./hackathons/<repo>
-  upc, coursework     -> ./coursework/<repo>
-  everything else     -> ./<repo>
+  hackathon, datathon                   -> ./hackathons/<repo>
+  upc, coursework                       -> ./coursework/<repo>
+  job-search, interview-prep, cv, resume -> ./personal/<repo>
+  everything else                       -> ./<repo>
 Existing flat git checkouts (./<repo>) matching a topic folder are automatically
 moved into it when the destination does not already exist. Owner-nested checkouts
 (./<owner>/<repo>) and non-git paths stay where they are.

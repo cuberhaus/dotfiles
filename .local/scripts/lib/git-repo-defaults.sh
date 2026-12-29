@@ -4,9 +4,10 @@
 resolve_repo_subdir() {
     local topics="${1:-}"
     case ",$topics," in
-        *,hackathon,*|*,datathon,*) printf 'hackathons\n' ;;
-        *,upc,*|*,coursework,*)     printf 'coursework\n' ;;
-        *)                          printf '\n' ;;
+        *,hackathon,*|*,datathon,*)                         printf 'hackathons\n' ;;
+        *,upc,*|*,coursework,*)                             printf 'coursework\n' ;;
+        *,job-search,*|*,interview-prep,*|*,cv,*|*,resume,*) printf 'personal\n' ;;
+        *)                                                  printf '\n' ;;
     esac
 }
 
