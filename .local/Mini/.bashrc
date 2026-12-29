@@ -235,6 +235,76 @@ _clone_repo_dir() {
     fi
 }
 
+# Print a short reason and return 1 if removing $1 would risk losing local work;
+# otherwise return 0. When $2 is 1 (dry-run), skip fetching so .git is untouched.
+_clone_repo_prune_blocker() {
+    local dir="$1"
+    local is_dry_run="${2:-0}"
+    local marker remotes st stashes remote_refs unpushed
+
+    if [ ! -d "$dir/.git" ]; then
+        printf 'not a git repo\n'
+        return 1
+    fi
+
+    for marker in MERGE_HEAD REBASE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply BISECT_LOG; do
+        if [ -e "$dir/.git/$marker" ]; then
+            printf 'git operation in progress\n'
+            return 1
+        fi
+    done
+
+    if [ "$is_dry_run" -ne 1 ]; then
+        if ! remotes=$(git -C "$dir" remote 2>/dev/null) || [ -z "$remotes" ]; then
+            printf 'no remote configured\n'
+            return 1
+        fi
+        if ! git -C "$dir" fetch --all --prune --quiet >/dev/null 2>&1; then
+            printf 'fetch failed\n'
+            return 1
+        fi
+    fi
+
+    if ! st=$(git -C "$dir" status --porcelain --untracked-files=all --ignore-submodules=none 2>/dev/null); then
+        printf 'git status failed\n'
+        return 1
+    fi
+    if [ -n "$st" ]; then
+        printf 'uncommitted changes\n'
+        return 1
+    fi
+
+    if ! stashes=$(git -C "$dir" stash list 2>/dev/null); then
+        printf 'stash check failed\n'
+        return 1
+    fi
+    if [ -n "$stashes" ]; then
+        printf 'has stashes\n'
+        return 1
+    fi
+
+    if ! git -C "$dir" rev-parse --verify HEAD >/dev/null 2>&1; then
+        printf 'no HEAD commit\n'
+        return 1
+    fi
+
+    if ! remote_refs=$(git -C "$dir" for-each-ref refs/remotes/ 2>/dev/null) || [ -z "$remote_refs" ]; then
+        printf 'no remote refs\n'
+        return 1
+    fi
+
+    if ! unpushed=$(git -C "$dir" rev-list HEAD --branches --not --remotes 2>/dev/null); then
+        printf 'rev-list failed\n'
+        return 1
+    fi
+    if [ -n "$unpushed" ]; then
+        printf 'unpushed commits\n'
+        return 1
+    fi
+
+    return 0
+}
+
 # identity_scope:
 #   personal — cuberhaus/* only (clone-all)
 #   team     — cuberhaus/* personal; other orgs work identity (clone-team)
@@ -319,7 +389,7 @@ _clone_configure_repo() {
 clone-all() (
     usage() {
         cat <<'EOF'
-Usage: clone-all [OWNER]
+Usage: clone-all [OPTIONS] [OWNER]
 
 Clone every repository of a GitHub owner, or fast-forward the ones already present,
 with one status line per repository. Run it from the directory that should hold the
@@ -332,6 +402,15 @@ Existing flat git checkouts (./<repo>) matching a topic folder are automatically
 moved into it when the destination does not already exist. Owner-nested checkouts
 (./<owner>/<repo>) and non-git paths stay where they are.
 
+Options:
+  --core          Keep/sync only root and personal/ repos; skip cloning coursework/
+                  and hackathons/ repos, and remove existing local checkouts of them
+                  only when clean, without stashes or in-progress git operations,
+                  and with every local commit already pushed to a remote.
+  -n, --dry-run   Preview actions without cloning, pulling, moving, fetching,
+                  configuring, or removing anything.
+  -h, --help      Show this help and exit.
+
 OWNER defaults to $CLONE_ALL_OWNER, then to the account gh is signed in as.
 
 Environment:
@@ -341,18 +420,47 @@ Environment:
 EOF
     }
 
-    # A GitHub owner never starts with a hyphen, so a leading one is a mistyped option and
-    # must not reach gh as if it were the owner.
-    case ${1:-} in
-        -h | --help)
-            usage
-            exit 0
-            ;;
-        -*)
-            printf 'clone-all: unknown option: %s (try clone-all --help)\n' "$1" >&2
+    # A GitHub owner never starts with a hyphen, so an unknown leading hyphen is a mistyped
+    # option and must not reach gh as if it were the owner.
+    core_only=0
+    dry_run=0
+    orgname=""
+    parsing_opts=1
+    while [ "$#" -gt 0 ]; do
+        if [ "$parsing_opts" -eq 1 ]; then
+            case "$1" in
+                -h | --help)
+                    usage
+                    exit 0
+                    ;;
+                --core)
+                    core_only=1
+                    shift
+                    continue
+                    ;;
+                -n | --dry-run)
+                    dry_run=1
+                    shift
+                    continue
+                    ;;
+                --)
+                    parsing_opts=0
+                    shift
+                    continue
+                    ;;
+                -*)
+                    printf 'clone-all: unknown option: %s (try clone-all --help)\n' "$1" >&2
+                    exit 2
+                    ;;
+            esac
+        fi
+        if [ -n "$orgname" ]; then
+            printf 'clone-all: unexpected argument: %s (try clone-all --help)\n' "$1" >&2
             exit 2
-            ;;
-    esac
+        fi
+        orgname="$1"
+        shift
+    done
 
     # Cloning/pulling is network + disk bound, not CPU bound, so parallelism
     # well above core count is fine. Default: detected cores (min 4, cap 32).
@@ -378,7 +486,9 @@ EOF
 
 
     # Owner to clone: explicit arg > CLONE_ALL_OWNER env > the active gh account.
-    orgname="${1:-${CLONE_ALL_OWNER:-}}"
+    if [ -z "$orgname" ]; then
+        orgname="${CLONE_ALL_OWNER:-}"
+    fi
     if [ -z "$orgname" ]; then
         orgname=$(gh api user --jq '.login' 2>/dev/null)
         if [ -z "$orgname" ]; then
@@ -411,7 +521,48 @@ EOF
         local move_failed=0
         subdir="$(_clone_repo_subdir "$topics")"
         dir="$(_clone_repo_dir "$nameWithOwner" "$subdir")"
-        local attempt output status label before after
+        local attempt output="" status=0 label before after blocker
+
+        if [ "$core_only" -eq 1 ] && { [ "$subdir" = "coursework" ] || [ "$subdir" = "hackathons" ]; }; then
+            if [ ! -e "$dir" ]; then
+                return 0
+            fi
+            if blocker=$(_clone_repo_prune_blocker "$dir" "$dry_run"); then
+                if [ "$dry_run" -eq 1 ]; then
+                    label="${C_YELLOW}would remove${C_RESET}"
+                elif [ -n "$dir" ] && [ -d "$dir/.git" ]; then
+                    if output=$(command rm -rf -- "$dir" 2>&1); then
+                        label="${C_YELLOW}removed${C_RESET}"
+                    else
+                        label="${C_RED}remove failed${C_RESET}"
+                        status=1
+                    fi
+                else
+                    label="${C_YELLOW}kept (not a git repo)${C_RESET}"
+                fi
+            else
+                label="${C_YELLOW}kept (${blocker})${C_RESET}"
+            fi
+            printf '%-22b %s\n' "$label" "$nameWithOwner"
+            if [ -n "$output" ] && [ "$status" -ne 0 ]; then
+                printf '%s\n' "$output" | sed 's/^/    /'
+            fi
+            return "$status"
+        fi
+
+        if [ "$dry_run" -eq 1 ]; then
+            if [ -n "$subdir" ] && [ "$dir" = "$repoName" ] && [ -d "$dir/.git" ] && [ ! -e "$subdir/$repoName" ]; then
+                label="${C_BLUE}would move${C_RESET}"
+            elif [ -d "$dir/.git" ]; then
+                label="${C_DIM}would pull${C_RESET}"
+            elif [ -e "$dir" ]; then
+                label="${C_YELLOW}skipped (not a git repo)${C_RESET}"
+            else
+                label="${C_BLUE}would clone${C_RESET}"
+            fi
+            printf '%-22b %s\n' "$label" "$nameWithOwner"
+            return 0
+        fi
 
         if [ -n "$subdir" ] && [ "$dir" = "$repoName" ] && [ -d "$dir/.git" ] && [ ! -e "$subdir/$repoName" ]; then
             mkdir -p "$subdir"
@@ -487,9 +638,9 @@ EOF
         return "$status"
     }
     # Each repository runs in its own bash (xargs below), which sees only exported functions:
-    # process_repo calls the other two.
-    export -f _clone_repo_subdir _clone_repo_dir _clone_configure_repo process_repo
-    export C_RESET C_GREEN C_BLUE C_YELLOW C_RED C_DIM clone_retries
+    # process_repo calls the others.
+    export -f _clone_repo_subdir _clone_repo_dir _clone_repo_prune_blocker _clone_configure_repo process_repo
+    export C_RESET C_GREEN C_BLUE C_YELLOW C_RED C_DIM clone_retries core_only dry_run
 
     gh repo list "$orgname" --limit 1000 --json nameWithOwner,repositoryTopics \
         -q '.[] | "\(.nameWithOwner)|\((.repositoryTopics // []) | map(.name) | join(","))"' \

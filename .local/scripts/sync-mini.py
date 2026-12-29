@@ -80,6 +80,7 @@ def rename_repo_default_helpers(body: str) -> str:
     """Rename library helpers to Mini's underscore-prefixed internal names."""
     body = re.sub(r"\bresolve_repo_subdir\b", "_clone_repo_subdir", body)
     body = re.sub(r"\bresolve_repo_dir\b", "_clone_repo_dir", body)
+    body = re.sub(r"\brepo_prune_blocker\b", "_clone_repo_prune_blocker", body)
     body = re.sub(r"\bconfigure_tracked_repo_git\b", "_clone_configure_repo", body)
     return body
 

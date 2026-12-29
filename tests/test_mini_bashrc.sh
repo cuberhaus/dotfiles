@@ -961,6 +961,127 @@ user.name=cuberhaus" 'the script prepares a checkout of cuberhaus'
     assert_eq "$(markers "$ws_script/pall-one")" "lefthook-ran
 skip-worktree-ran" 'the script runs the repository lefthook and apply-skip-worktree'
 
+    # --- clone-all --core and --dry-run: filter + safe prune (Mini and parity with script) ------
+    for r in core-root core-pers core-pers-flat core-cw-miss core-hack-miss \
+        core-cw-clean core-cw-behind core-hack-flat core-cw-dirty core-cw-untracked \
+        core-cw-stash core-cw-branch core-cw-broken core-cw-plain; do
+        make_remote "cuberhaus/$r"
+    done
+    set_repos core-owner \
+        'cuberhaus/core-root|dotfiles' \
+        'cuberhaus/core-pers|job-search' \
+        'cuberhaus/core-pers-flat|cv' \
+        'cuberhaus/core-cw-miss|upc' \
+        'cuberhaus/core-hack-miss|hackathon' \
+        'cuberhaus/core-cw-clean|upc' \
+        'cuberhaus/core-cw-behind|coursework' \
+        'cuberhaus/core-hack-flat|datathon' \
+        'cuberhaus/core-cw-dirty|upc' \
+        'cuberhaus/core-cw-untracked|upc' \
+        'cuberhaus/core-cw-stash|upc' \
+        'cuberhaus/core-cw-branch|upc' \
+        'cuberhaus/core-cw-broken|upc' \
+        'cuberhaus/core-cw-plain|upc'
+    advance_remote cuberhaus/core-cw-behind
+
+    setup_core_ws() {
+        local ws="$1"
+        git_ clone -q "$stub/remotes/cuberhaus/core-pers-flat" "$ws/core-pers-flat" 2>/dev/null
+        mkdir -p "$ws/coursework" "$ws/hackathons"
+        git_ clone -q "$stub/remotes/cuberhaus/core-cw-clean" "$ws/coursework/core-cw-clean" 2>/dev/null
+        git_ clone -q "$stub/remotes/cuberhaus/core-cw-behind" "$ws/coursework/core-cw-behind" 2>/dev/null
+        git_ -C "$ws/coursework/core-cw-behind" reset -q --hard HEAD~1
+        git_ clone -q "$stub/remotes/cuberhaus/core-hack-flat" "$ws/core-hack-flat" 2>/dev/null
+        git_ clone -q "$stub/remotes/cuberhaus/core-cw-dirty" "$ws/coursework/core-cw-dirty" 2>/dev/null
+        printf 'edit\n' >>"$ws/coursework/core-cw-dirty/file"
+        git_ clone -q "$stub/remotes/cuberhaus/core-cw-untracked" "$ws/coursework/core-cw-untracked" 2>/dev/null
+        printf 'new\n' >"$ws/coursework/core-cw-untracked/extra"
+        git_ clone -q "$stub/remotes/cuberhaus/core-cw-stash" "$ws/coursework/core-cw-stash" 2>/dev/null
+        printf 'wip\n' >>"$ws/coursework/core-cw-stash/file"
+        git_ -C "$ws/coursework/core-cw-stash" stash push -q -m wip
+        git_ clone -q "$stub/remotes/cuberhaus/core-cw-branch" "$ws/coursework/core-cw-branch" 2>/dev/null
+        git_ -C "$ws/coursework/core-cw-branch" checkout -q -b local-only
+        printf 'branch\n' >"$ws/coursework/core-cw-branch/b"
+        git_ -C "$ws/coursework/core-cw-branch" add b
+        git_ -C "$ws/coursework/core-cw-branch" commit -qm branch
+        git_ -C "$ws/coursework/core-cw-branch" checkout -q main
+        git_ clone -q "$stub/remotes/cuberhaus/core-cw-broken" "$ws/coursework/core-cw-broken" 2>/dev/null
+        git_ -C "$ws/coursework/core-cw-broken" remote set-url origin "$case_dir/does-not-exist.git"
+        mkdir -p "$ws/coursework/core-cw-plain"
+        printf 'note\n' >"$ws/coursework/core-cw-plain/note"
+    }
+
+    ws_core_script="$(new_ws parity-core-script)"
+    ws_core_mini="$(new_ws parity-core-mini)"
+    setup_core_ws "$ws_core_script"
+    setup_core_ws "$ws_core_mini"
+
+    # Dry-run before owner: no mutations, previews would remove/clone/move.
+    run_script "$ws_core_script" clone-all --core --dry-run core-owner
+    script_rc=$rc script_out=$out script_err=$err
+    run_mini "$ws_core_mini" 'clone-all --core --dry-run core-owner'
+    assert_rc "$script_rc" 'clone-all --core --dry-run ends like the script'
+    assert_eq "$(sorted "$out")" "$(sorted "$script_out")" 'clone-all --core --dry-run prints what the script prints'
+    assert_eq "$err" "$script_err" 'clone-all --core --dry-run stderr matches'
+    assert_eq "$script_err" '' 'clone-all --core --dry-run writes nothing to stderr'
+    expected_dry="$(status_line 'kept (has stashes)' cuberhaus/core-cw-stash)
+$(status_line 'kept (not a git repo)' cuberhaus/core-cw-plain)
+$(status_line 'kept (uncommitted changes)' cuberhaus/core-cw-dirty)
+$(status_line 'kept (uncommitted changes)' cuberhaus/core-cw-untracked)
+$(status_line 'kept (unpushed commits)' cuberhaus/core-cw-branch)
+$(status_line 'would clone' cuberhaus/core-pers)
+$(status_line 'would clone' cuberhaus/core-root)
+$(status_line 'would move' cuberhaus/core-pers-flat)
+$(status_line 'would remove' cuberhaus/core-cw-behind)
+$(status_line 'would remove' cuberhaus/core-cw-broken)
+$(status_line 'would remove' cuberhaus/core-cw-clean)
+$(status_line 'would remove' cuberhaus/core-hack-flat)"
+    assert_eq "$(sorted "$script_out")" "$(sorted "$expected_dry")" 'clone-all --core --dry-run previews expected lines'
+    for ws_check in "$ws_core_script" "$ws_core_mini"; do
+        [[ -d $ws_check/coursework/core-cw-clean/.git ]] || fail 'dry-run must not remove core-cw-clean'
+        [[ -d $ws_check/coursework/core-cw-behind/.git ]] || fail 'dry-run must not remove core-cw-behind'
+        [[ -d $ws_check/core-hack-flat/.git ]] || fail 'dry-run must not remove core-hack-flat'
+        [[ -d $ws_check/core-pers-flat/.git ]] || fail 'dry-run must not move core-pers-flat'
+        [[ ! -e $ws_check/core-root ]] || fail 'dry-run must not clone core-root'
+        [[ ! -e $ws_check/personal/core-pers ]] || fail 'dry-run must not clone core-pers'
+    done
+
+    # Real run with --core after owner: clones root/personal, prunes only verified clean+pushed repos.
+    run_script "$ws_core_script" clone-all core-owner --core
+    script_rc=$rc script_out=$out script_err=$err
+    run_mini "$ws_core_mini" 'clone-all core-owner --core'
+    assert_rc "$script_rc" 'clone-all --core ends like the script'
+    assert_eq "$(sorted "$out")" "$(sorted "$script_out")" 'clone-all --core prints what the script prints'
+    assert_eq "$err" "$script_err" 'clone-all --core stderr matches'
+    assert_eq "$script_err" '' 'clone-all --core writes nothing to stderr'
+    expected_core="$(status_line cloned cuberhaus/core-pers)
+$(status_line cloned cuberhaus/core-root)
+$(status_line 'kept (fetch failed)' cuberhaus/core-cw-broken)
+$(status_line 'kept (has stashes)' cuberhaus/core-cw-stash)
+$(status_line 'kept (not a git repo)' cuberhaus/core-cw-plain)
+$(status_line 'kept (uncommitted changes)' cuberhaus/core-cw-dirty)
+$(status_line 'kept (uncommitted changes)' cuberhaus/core-cw-untracked)
+$(status_line 'kept (unpushed commits)' cuberhaus/core-cw-branch)
+$(status_line moved cuberhaus/core-pers-flat)
+$(status_line removed cuberhaus/core-cw-behind)
+$(status_line removed cuberhaus/core-cw-clean)
+$(status_line removed cuberhaus/core-hack-flat)"
+    assert_eq "$(sorted "$script_out")" "$(sorted "$expected_core")" 'clone-all --core prints expected lines'
+    for ws_check in "$ws_core_script" "$ws_core_mini"; do
+        [[ -d $ws_check/core-root/.git ]] || fail 'core-root must be cloned'
+        [[ -d $ws_check/personal/core-pers/.git ]] || fail 'core-pers must be cloned'
+        [[ -d $ws_check/personal/core-pers-flat/.git && ! -e $ws_check/core-pers-flat ]] || fail 'core-pers-flat must move into personal/'
+        [[ ! -e $ws_check/coursework/core-cw-miss ]] || fail 'core-cw-miss must not be cloned'
+        [[ ! -e $ws_check/hackathons/core-hack-miss ]] || fail 'core-hack-miss must not be cloned'
+        [[ ! -e $ws_check/coursework/core-cw-clean ]] || fail 'core-cw-clean must be removed'
+        [[ ! -e $ws_check/coursework/core-cw-behind ]] || fail 'core-cw-behind must be removed'
+        [[ ! -e $ws_check/core-hack-flat ]] || fail 'core-hack-flat must be removed'
+        for kept in core-cw-dirty core-cw-untracked core-cw-stash core-cw-branch core-cw-broken core-cw-plain; do
+            [[ -e $ws_check/coursework/$kept ]] || fail "expected $kept to be kept"
+        done
+        assert_eq "$(<"$ws_check/coursework/core-cw-plain/note")" 'note' 'plain folder note preserved'
+    done
+
     # --- clone-team: the same three steps ---------------------------------------------------------
     ws_script="$(new_ws parity-team-script)"
     ws_mini="$(new_ws parity-team-mini)"

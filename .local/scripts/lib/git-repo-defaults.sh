@@ -37,6 +37,76 @@ resolve_repo_dir() {
     fi
 }
 
+# Print a short reason and return 1 if removing $1 would risk losing local work;
+# otherwise return 0. When $2 is 1 (dry-run), skip fetching so .git is untouched.
+repo_prune_blocker() {
+    local dir="$1"
+    local is_dry_run="${2:-0}"
+    local marker remotes st stashes remote_refs unpushed
+
+    if [ ! -d "$dir/.git" ]; then
+        printf 'not a git repo\n'
+        return 1
+    fi
+
+    for marker in MERGE_HEAD REBASE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply BISECT_LOG; do
+        if [ -e "$dir/.git/$marker" ]; then
+            printf 'git operation in progress\n'
+            return 1
+        fi
+    done
+
+    if [ "$is_dry_run" -ne 1 ]; then
+        if ! remotes=$(git -C "$dir" remote 2>/dev/null) || [ -z "$remotes" ]; then
+            printf 'no remote configured\n'
+            return 1
+        fi
+        if ! git -C "$dir" fetch --all --prune --quiet >/dev/null 2>&1; then
+            printf 'fetch failed\n'
+            return 1
+        fi
+    fi
+
+    if ! st=$(git -C "$dir" status --porcelain --untracked-files=all --ignore-submodules=none 2>/dev/null); then
+        printf 'git status failed\n'
+        return 1
+    fi
+    if [ -n "$st" ]; then
+        printf 'uncommitted changes\n'
+        return 1
+    fi
+
+    if ! stashes=$(git -C "$dir" stash list 2>/dev/null); then
+        printf 'stash check failed\n'
+        return 1
+    fi
+    if [ -n "$stashes" ]; then
+        printf 'has stashes\n'
+        return 1
+    fi
+
+    if ! git -C "$dir" rev-parse --verify HEAD >/dev/null 2>&1; then
+        printf 'no HEAD commit\n'
+        return 1
+    fi
+
+    if ! remote_refs=$(git -C "$dir" for-each-ref refs/remotes/ 2>/dev/null) || [ -z "$remote_refs" ]; then
+        printf 'no remote refs\n'
+        return 1
+    fi
+
+    if ! unpushed=$(git -C "$dir" rev-list HEAD --branches --not --remotes 2>/dev/null); then
+        printf 'rev-list failed\n'
+        return 1
+    fi
+    if [ -n "$unpushed" ]; then
+        printf 'unpushed commits\n'
+        return 1
+    fi
+
+    return 0
+}
+
 # identity_scope:
 #   personal — cuberhaus/* only (clone-all)
 #   team     — cuberhaus/* personal; other orgs work identity (clone-team)

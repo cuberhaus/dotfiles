@@ -163,4 +163,107 @@ configure_relative nothing "$tmpdir/path-base"
 assert_eq "$(find "$tmpdir/rel/nothing" -maxdepth 1 -name '*-ran' | wc -l | tr -d ' ')" "0"
 assert_eq "$rel_output" ""
 
+# --- repo_prune_blocker -------------------------------------------------------------------------
+prune_git() {
+    env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
+        GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid \
+        GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid \
+        git -c advice.ignoredHook=false "$@"
+}
+
+assert_blocker() {
+    local expected_rc=$1 expected_msg=$2 dir=$3 dry=${4:-0}
+    local out rc=0
+    out=$(repo_prune_blocker "$dir" "$dry") || rc=$?
+    assert_eq "$rc" "$expected_rc"
+    assert_eq "$out" "$expected_msg"
+}
+
+make_prune_fixture() {
+    local name=$1
+    prune_git init -q --bare -b main "$tmpdir/prune-remote-$name.git"
+    prune_git clone -q "$tmpdir/prune-remote-$name.git" "$tmpdir/prune-$name" 2>/dev/null || true
+    if [ ! -d "$tmpdir/prune-$name/.git" ]; then
+        mkdir -p "$tmpdir/prune-$name"
+    fi
+    printf 'one\n' >"$tmpdir/prune-$name/file"
+    prune_git -C "$tmpdir/prune-$name" add -A
+    prune_git -C "$tmpdir/prune-$name" commit -qm one
+    prune_git -C "$tmpdir/prune-$name" branch -M main
+    prune_git -C "$tmpdir/prune-$name" push -q -u origin main 2>/dev/null
+}
+
+# 1. Clean synced repo is safe.
+make_prune_fixture clean
+assert_blocker 0 "" "$tmpdir/prune-clean" 0
+
+# 2. Clean repo behind remote is safe.
+make_prune_fixture behind
+prune_git clone -q "$tmpdir/prune-remote-behind.git" "$tmpdir/prune-behind-pusher" 2>/dev/null
+printf 'two\n' >>"$tmpdir/prune-behind-pusher/file"
+prune_git -C "$tmpdir/prune-behind-pusher" commit -qam two
+prune_git -C "$tmpdir/prune-behind-pusher" push -q origin main 2>/dev/null
+assert_blocker 0 "" "$tmpdir/prune-behind" 0
+
+# 3. Dry-run skips fetch, so a broken remote does not block a clean repo.
+make_prune_fixture drybroken
+prune_git -C "$tmpdir/prune-drybroken" remote set-url origin "$tmpdir/does-not-exist.git"
+assert_blocker 0 "" "$tmpdir/prune-drybroken" 1
+assert_blocker 1 "fetch failed" "$tmpdir/prune-drybroken" 0
+
+# 4. Non-git directory is blocked.
+mkdir -p "$tmpdir/prune-plain"
+assert_blocker 1 "not a git repo" "$tmpdir/prune-plain" 0
+
+# 5. Dirty tracked file is blocked.
+make_prune_fixture dirty
+printf 'edit\n' >>"$tmpdir/prune-dirty/file"
+assert_blocker 1 "uncommitted changes" "$tmpdir/prune-dirty" 0
+
+# 6. Untracked file is blocked.
+make_prune_fixture untracked
+printf 'new\n' >"$tmpdir/prune-untracked/extra"
+assert_blocker 1 "uncommitted changes" "$tmpdir/prune-untracked" 0
+
+# 7. Stashed change is blocked.
+make_prune_fixture stash
+printf 'edit\n' >>"$tmpdir/prune-stash/file"
+prune_git -C "$tmpdir/prune-stash" stash push -q -m saved
+assert_blocker 1 "has stashes" "$tmpdir/prune-stash" 0
+
+# 8. Unpushed commit on main is blocked.
+make_prune_fixture unpushed-main
+printf 'ahead\n' >>"$tmpdir/prune-unpushed-main/file"
+prune_git -C "$tmpdir/prune-unpushed-main" commit -qam ahead
+assert_blocker 1 "unpushed commits" "$tmpdir/prune-unpushed-main" 0
+
+# 9. Unpushed commit on a separate local branch (while main is clean & synced) is blocked.
+make_prune_fixture unpushed-branch
+prune_git -C "$tmpdir/prune-unpushed-branch" checkout -q -b topic
+printf 'topic\n' >"$tmpdir/prune-unpushed-branch/topic"
+prune_git -C "$tmpdir/prune-unpushed-branch" add topic
+prune_git -C "$tmpdir/prune-unpushed-branch" commit -qm topic
+prune_git -C "$tmpdir/prune-unpushed-branch" checkout -q main
+assert_blocker 1 "unpushed commits" "$tmpdir/prune-unpushed-branch" 0
+
+# 10. Detached HEAD with unpushed commit is blocked.
+make_prune_fixture detached
+prune_git -C "$tmpdir/prune-detached" checkout -q --detach HEAD
+printf 'det\n' >>"$tmpdir/prune-detached/file"
+prune_git -C "$tmpdir/prune-detached" commit -qam det
+assert_blocker 1 "unpushed commits" "$tmpdir/prune-detached" 0
+
+# 11. No remote configured is blocked.
+prune_git init -q -b main "$tmpdir/prune-noremote"
+printf 'x\n' >"$tmpdir/prune-noremote/file"
+prune_git -C "$tmpdir/prune-noremote" add file
+prune_git -C "$tmpdir/prune-noremote" commit -qm x
+assert_blocker 1 "no remote configured" "$tmpdir/prune-noremote" 0
+assert_blocker 1 "no remote refs" "$tmpdir/prune-noremote" 1
+
+# 12. Merge/rebase marker is blocked.
+make_prune_fixture op
+touch "$tmpdir/prune-op/.git/MERGE_HEAD"
+assert_blocker 1 "git operation in progress" "$tmpdir/prune-op" 0
+
 printf 'OK: git-repo-defaults\n'
